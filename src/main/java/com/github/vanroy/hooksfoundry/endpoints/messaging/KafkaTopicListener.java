@@ -5,69 +5,41 @@ import com.github.vanroy.hooksfoundry.domain.usecases.ProcessInputEventUseCase;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
-import org.springframework.context.annotation.Bean;
-import org.springframework.kafka.annotation.KafkaListener;
-import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.listener.MessageListener;
-import org.springframework.messaging.handler.annotation.Headers;
+import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Service;
-import org.springframework.util.backoff.BackOff;
-import org.springframework.util.backoff.FixedBackOff;
 
 import java.io.IOException;
-import java.util.Map;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class KafkaTopicListener implements MessageListener<String, String> {
+public class KafkaTopicListener implements MessageListener<String, byte[]> {
 
     private final ProcessInputEventUseCase processUseCase;
 
-    @Bean
-    public DefaultErrorHandler errorHandler() {
-        BackOff fixedBackOff = new FixedBackOff(500, 1);
-        return new DefaultErrorHandler((consumerRecord, exception) -> {
-            log.error("Couldn't process message: {}", consumerRecord.value().toString(), exception);
-        }, fixedBackOff);
-    }
-
-    //  org. apache. kafka. clients. CommonClientConfigs. METADATA_MAX_AGE_CONFIG
-
-//    @KafkaListener(id = "id", topicPattern = "orders", concurrency = "10"/*,  contentTypeConverter = "cloudEventMessageConverter"*/)
-  //  public void listener(@Payload CloudEvent event, @Headers Map<String, Object> headers) { //, @Headers MessageHeaders rawHeaders) {
-//    @Override
-    public void onMessage(ConsumerRecord<String, String> data) {
+      @Override
+    public void onMessage(ConsumerRecord<String, byte[]> data) {
         try {
-            var inputEvent = toJsonFormat(data.value());
+             InputEvent inputEvent = InputEvent.of(data.value());
             this.processUseCase.execute(inputEvent);
-        } catch (IOException e) {
-            log.error("Invalid event format, not match with CloudEvent", e);
+            log.info("Successfully processed webhook event: {}", inputEvent.getJsonNode());
+           } catch (Exception e) {
+            log.error("Error processing message: {}", e.getMessage(), e);
+            throw new RuntimeException(e);
+           }
         }
-    }
 
-    private InputEvent toJsonFormat(String event) throws IOException {
-        /*var jsonEvent = EventFormatProvider
-                .getInstance()
-                .resolveFormat(ContentType.JSON)
-                .serialize(event);
-        */
-        return InputEvent.of(event.getBytes());
-    }
-
-
-/*
-    private static final Pattern JSON_CONTENT_TYPE_PATTERN = Pattern.compile("^(application|text)\\/([a-zA-Z]+\\+)?json(;.*)*$");
-    static boolean dataIsJsonContentType(String contentType) {
-        // If content type, spec states that we should assume is json
-        return contentType == null || JSON_CONTENT_TYPE_PATTERN.matcher(contentType).matches();
-    }
-
-    private String handleData(CloudEvent inputEvent) {
-
-        if(dataIsJsonContentType(inputEvent.getDataContentType())&& inputEvent.getData() != null) {
-            return new String(inputEvent.getData().toBytes());
+      @Override
+    public void onMessage(ConsumerRecord<String, byte[]> data, Acknowledgment acknowledgment) {
+        try {
+            InputEvent inputEvent = InputEvent.of(data.value());
+            this.processUseCase.execute(inputEvent);
+            acknowledgment.acknowledge();
+            log.info("Successfully processed webhook event: {}", inputEvent.getJsonNode());
+           } catch (Exception e) {
+            log.error("Error processing message: {}", e.getMessage(), e);
+            throw new RuntimeException(e);
+           }
         }
-        return "";
-    }*/
 }

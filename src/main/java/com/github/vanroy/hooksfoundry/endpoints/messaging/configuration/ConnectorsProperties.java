@@ -1,6 +1,5 @@
 package com.github.vanroy.hooksfoundry.endpoints.messaging.configuration;
 
-import lombok.AllArgsConstructor;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
@@ -22,11 +21,20 @@ public class ConnectorsProperties {
         String servers;
         List<String> topics;
         String topicPattern;
-        EventType eventType = EventType.CLOUDEVENTS;
+        Type eventType = Type.CLOUDEVENTS;
+        WebhookRetryProperties webhookRetry = new WebhookRetryProperties();
+        String dlqTopic = "webhook-dlq";
 
-        private enum EventType {
+        public enum Type {
             CLOUDEVENTS
-        }
-    }
+         }
 
+        @Data
+        public static class WebhookRetryProperties {
+            Integer maxAttempts = 10;
+            Long initialBackoffMs = 1000L;
+            Long maxBackoffMs = 60000L;
+            Double jitterFactor = 0.3D;
+          }
+     }
 }

@@ -39,31 +39,31 @@ public class KafkaConfiguration {
                     )
                     .get();
 
-            config.forEach(properties -> {
+             config.forEach(properties -> {
 
-                registry.registerBean(ConcurrentMessageListenerContainer.class, spec -> {
-                    spec.supplier(context -> {
+                 registry.registerBean(ConcurrentMessageListenerContainer.class, spec -> {
+                     spec.supplier(context -> {
 
-                        ContainerProperties containerProps = properties.getTopicPattern() != null ?
-                                new ContainerProperties(Pattern.compile(properties.getTopicPattern())) :
-                                new ContainerProperties(properties.getTopics().toArray(new String[0]));
+                         ContainerProperties containerProps = properties.topicPattern != null ?
+                                 new ContainerProperties(Pattern.compile(properties.topicPattern)) :
+                                 new ContainerProperties(properties.topics != null ? properties.topics.toArray(new String[0]) : new String[0]);
 
-                        containerProps.setMessageListener(context.bean(KafkaTopicListener.class));
+                         containerProps.setMessageListener(context.bean(KafkaTopicListener.class));
 
-                        DefaultKafkaConsumerFactory<String, String> cf =
-                                new DefaultKafkaConsumerFactory<>(consumerProps(),
-                                        new StringDeserializer(),
-                                        new StringDeserializer()
-                                );
-
-
-                        return new ConcurrentMessageListenerContainer<>(cf, containerProps);
+                         DefaultKafkaConsumerFactory<String, String> cf =
+                                 new DefaultKafkaConsumerFactory<>(consumerProps(),
+                                         new StringDeserializer(),
+                                         new StringDeserializer()
+                                 );
 
 
-                    });
-                });
+                         return new ConcurrentMessageListenerContainer<>(cf, containerProps);
 
-            });
+
+                     });
+                  });
+
+              });
 
         }
 
