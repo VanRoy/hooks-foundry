@@ -13,6 +13,8 @@ import org.springframework.data.repository.CrudRepository;
 import org.springframework.stereotype.Repository;
 
 import java.util.Collection;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -32,9 +34,15 @@ public class SubscriptionJdbcRepository implements SubscriptionRepository {
 
     @Override
     public Collection<Subscription> findEnabledByTenantAndEventType(String tenantId, String eventType) {
-        return this.repository.findEnabledByTenantAndEventType(tenantId, eventType)
-                .map(this::toModel)
-                .toList();
+        // A repository Stream holds its JDBC connection until closed
+        try (Stream<SubscriptionEntity> entities = this.repository.findEnabledByTenantAndEventType(tenantId, eventType)) {
+            return entities.map(this::toModel).toList();
+        }
+    }
+
+    @Override
+    public Optional<Subscription> findById(UUID id) {
+        return this.repository.findById(id).map(this::toModel);
     }
 
     interface JdbcRepository extends CrudRepository<SubscriptionEntity, UUID> {
@@ -44,6 +52,7 @@ public class SubscriptionJdbcRepository implements SubscriptionRepository {
                          id, tenant_id, name, url, status, event_types, signatures, created_at, updated_at from subscription 
                         where
                          tenant_id = :tenantId and
+                         status = 'enabled' and
                          :eventType = ANY(event_types)
                         """
         )
@@ -69,7 +78,7 @@ public class SubscriptionJdbcRepository implements SubscriptionRepository {
                 .tenantId(model.getTenantId())
                 .name(model.getName())
                 .url(model.getUrl())
-                .status(model.getStatus().name().toLowerCase())
+                .status(model.getStatus().name().toLowerCase(Locale.ROOT))
                 .eventTypes(model.getEventTypes())
                 .signatures(signaturesConverter.to(model.getSignatures()))
                 .build();

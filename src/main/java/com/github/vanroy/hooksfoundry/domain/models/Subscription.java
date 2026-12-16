@@ -3,25 +3,17 @@ package com.github.vanroy.hooksfoundry.domain.models;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Value;
-import lombok.extern.slf4j.Slf4j;
 
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
-import java.security.InvalidKeyException;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.*;
 
-@Slf4j
 @Value
 @AllArgsConstructor
 @Builder(toBuilder = true)
 public class Subscription {
 
     private static final int MAXIMUM_SIGNATURES = 2;
-    private static final String SIGNATURE_ALGORITHM = "HmacSHA256";
-    private static final String SIGNATURE_PLACEHOLDER = "v1=";
-    private static final String SIGNATURE_DELIMITER = ",";
+    private static final String SIGNATURE_DELIMITER = " ";
 
     UUID id;
     String tenantId;
@@ -33,13 +25,13 @@ public class Subscription {
     Instant createdAt;
     Instant updatedAt;
 
-    public Subscription(String tenantId, String name, String url, Set<String> eventTypes) {
+    public Subscription(String tenantId, String name, String url, Set<String> eventTypes, Signature signature) {
         this.id = UUID.randomUUID();
         this.tenantId = tenantId;
         this.name = name;
         this.url = url;
         this.signatures = new ArrayDeque<>(MAXIMUM_SIGNATURES);
-        this.signatures.add(new Signature());
+        this.signatures.add(signature);
         this.status = SubscriptionStatus.ENABLED;
         this.eventTypes = eventTypes;
         Instant now = Instant.now();
@@ -48,57 +40,56 @@ public class Subscription {
     }
 
     /**
-     * Add a new signature and remove the last one if webhook already has the maximum number of signatures or more.
-     * With this method, we always  keep the latest signature on top of the Deque.
-     *
-     * @return The secret of the newly generated signature
+     * Standard Webhooks endpoint id, part of the asymmetric ({@code v2a}) signed content.
+     * Stable for the subscription's lifetime and dot-free; shared with the consumer with the public key.
      */
-    public UUID addSignatureAndReturnSecret() {
-        while (signatures.size() >= MAXIMUM_SIGNATURES) {
-            signatures.pollLast();
+    public String getEndpointId() {
+        return this.id.toString();
+    }
+
+    /** The current (most recent) signing key. */
+    public Signature getCurrentSignature() {
+        Signature current = this.signatures.peekFirst();
+        if (current == null) {
+            throw new IllegalStateException("Subscription " + id + " has no signing key");
         }
-        Signature newSignature = new Signature();
-        this.signatures.addFirst(newSignature);
-        Signature oldSignature = this.signatures.peekLast();
-        oldSignature.expire();
-        return newSignature.getSecret();
+        return current;
     }
 
     /**
-     * Generate signature for payload
+     * Rotate the signing key: a new key of the same type becomes current, the previous one stays
+     * valid for a grace period, and older ones are dropped.
+     *
+     * @return the new key
      */
-    public String sign(String payload) {
-        StringBuilder sb = new StringBuilder();
+    public Signature rotateSignature() {
+        SignatureType type = getCurrentSignature().getType();
+        while (signatures.size() >= MAXIMUM_SIGNATURES) {
+            signatures.pollLast();
+        }
+        getCurrentSignature().expire();
+        Signature newSignature = Signature.generate(type);
+        this.signatures.addFirst(newSignature);
+        return newSignature;
+    }
+
+    /**
+     * Sign a webhook following the Standard Webhooks spec. One signature is produced per
+     * non-expired key (space separated), so consumers keep verifying during a key rotation:
+     * {@code v1,<base64>} for symmetric keys, {@code v2a,<base64>} for asymmetric ones.
+     */
+    public String sign(UUID eventId, Instant timestamp, String payload) {
+        Instant now = Instant.now();
+        StringJoiner signatures = new StringJoiner(SIGNATURE_DELIMITER);
         for (Signature signature : this.signatures) {
-            if (!sb.isEmpty()) {
-                sb.append(SIGNATURE_DELIMITER);
+            if (signature.isActive(now)) {
+                signatures.add(signature.sign(getEndpointId(), eventId.toString(), timestamp.getEpochSecond(), payload));
             }
-            sb.append(SIGNATURE_PLACEHOLDER);
-            sb.append(signPayload(payload, signature));
         }
-        return sb.toString();
+        return signatures.toString();
     }
 
-    private String signPayload(String payload, Signature signature) {
-        try {
-            Mac hashBuilder = getHashBuilder();
-            SecretKeySpec secretKey = new SecretKeySpec(signature.getSecret().toString().getBytes(), SIGNATURE_ALGORITHM);
-            hashBuilder.init(secretKey);
-            byte[] signedContent = hashBuilder.doFinal(payload.getBytes());
-            return HexFormat.of().formatHex(signedContent);
-        } catch (InvalidKeyException e) {
-            log.error("Unable to sign event", e);
-        }
-
-        return "";
-    }
-
-    private Mac getHashBuilder() {
-        try {
-            return Mac.getInstance(SIGNATURE_ALGORITHM);
-        } catch (NoSuchAlgorithmException e) {
-            log.error("Unable to setup event signer", e);
-            throw new UnsupportedOperationException("Unable to setup event signer");
-        }
+    public boolean isEnabled() {
+        return this.status == SubscriptionStatus.ENABLED;
     }
 }

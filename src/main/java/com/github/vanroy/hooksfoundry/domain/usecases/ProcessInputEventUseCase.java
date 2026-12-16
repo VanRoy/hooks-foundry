@@ -1,54 +1,78 @@
 package com.github.vanroy.hooksfoundry.domain.usecases;
 
-import com.github.vanroy.hooksfoundry.domain.models.*;
-import com.github.vanroy.hooksfoundry.domain.ports.EventSender;
+import com.github.vanroy.hooksfoundry.domain.models.Delivery;
+import com.github.vanroy.hooksfoundry.domain.models.InputEvent;
+import com.github.vanroy.hooksfoundry.domain.models.MatchedRule;
+import com.github.vanroy.hooksfoundry.domain.models.RuleMatcher;
+import com.github.vanroy.hooksfoundry.domain.models.Subscription;
+import com.github.vanroy.hooksfoundry.domain.ports.DeliveryPublisher;
 import com.github.vanroy.hooksfoundry.domain.ports.RuleRepository;
 import com.github.vanroy.hooksfoundry.domain.ports.SubscriptionRepository;
-import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
+/**
+ * Ingest stage: matches an input event against the rules and fans it out into one
+ * {@link Delivery} per enabled subscription. HTTP delivery and its retries happen
+ * asynchronously in the delivery stage, so a slow or failing endpoint never blocks ingestion.
+ */
 @Slf4j
 @Service
 public class ProcessInputEventUseCase {
 
-    private final EventSender sender;
+    private final DeliveryPublisher deliveryPublisher;
     private final SubscriptionRepository subscriptionRepository;
     private final RuleMatcher ruleMatcher;
 
-    public ProcessInputEventUseCase(EventSender sender, RuleRepository ruleRepository, SubscriptionRepository subscriptionRepository) {
-        this.sender = sender;
+    public ProcessInputEventUseCase(DeliveryPublisher deliveryPublisher, RuleRepository ruleRepository,
+                                    SubscriptionRepository subscriptionRepository) {
+        this.deliveryPublisher = deliveryPublisher;
         this.ruleMatcher = new RuleMatcher(ruleRepository.findAll());
         this.subscriptionRepository = subscriptionRepository;
     }
 
-    @SneakyThrows
-    public void execute(InputEvent inputEvent) {
+    /**
+     * @param inputEvent the parsed input event
+     * @param sourceId   stable identifier of the input (e.g. {@code topic/partition/offset}); event ids are
+     *                   derived from it, so re-processing the same input yields the same ids
+     */
+    public void execute(InputEvent inputEvent, String sourceId) {
         var matchedRules = this.ruleMatcher.evaluate(inputEvent);
-        log.info("Matched {} rules", matchedRules.size());
-        log.atDebug().addArgument(inputEvent::asString).log("Not matched event : {}");
+        if (matchedRules.isEmpty()) {
+            log.atDebug().addArgument(inputEvent::asString).log("Not matched event : {}");
+            return;
+        }
 
-        matchedRules.forEach(this::processRule);
+        List<Delivery> deliveries = new ArrayList<>();
+        for (MatchedRule rule : matchedRules) {
+            var subscriptions = this.subscriptionRepository
+                    .findEnabledByTenantAndEventType(rule.getTenantId(), rule.getEventType());
+            if (subscriptions.isEmpty()) {
+                continue;
+            }
+            var payload = rule.transformPayload();
+            for (Subscription subscription : subscriptions) {
+                deliveries.add(new Delivery(
+                        eventId(sourceId, rule, subscription),
+                        subscription.getId(),
+                        rule.getEventType(),
+                        payload));
+            }
+        }
+
+        log.info("Matched {} rules, publishing {} deliveries", matchedRules.size(), deliveries.size());
+        if (!deliveries.isEmpty()) {
+            this.deliveryPublisher.publish(deliveries);
+        }
     }
 
-    void processRule(MatchedRule rule) {
-        this.subscriptionRepository
-                .findEnabledByTenantAndEventType(rule.getTenantId(), rule.getEventType())
-                .forEach(s -> this.processSubscription(s, rule));
-    }
-
-    void processSubscription(Subscription subscription, MatchedRule rule) {
-        var payload = rule.transformPayload();
-        var eventToSend = Event.builder()
-                .id(UUID.randomUUID()) // TODO(jroy) : Keep static for each retry
-                .subscriptionId(subscription.getId())
-                .type(rule.getEventType())
-                .payload(payload)
-                .signature(subscription.sign(payload))
-                .destination(subscription.getUrl())
-                .build();
-        this.sender.send(eventToSend);
+    private static UUID eventId(String sourceId, MatchedRule rule, Subscription subscription) {
+        String name = sourceId + "/" + rule.getRuleId() + "/" + subscription.getId();
+        return UUID.nameUUIDFromBytes(name.getBytes(StandardCharsets.UTF_8));
     }
 }

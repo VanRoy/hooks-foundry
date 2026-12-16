@@ -9,12 +9,6 @@ services:
       - '5432:5432'
     labels:
       org.springframework.boot.service-connection: postgres
-  valkey:
-    image: 'valkey/valkey:8.0.1'
-    ports:
-      - '6379'
-    labels:
-      org.springframework.boot.service-connection: redis
   kafka:
     image: 'apache/kafka-native:3.9.0'
     ports:

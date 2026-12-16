@@ -10,6 +10,7 @@ import com.jayway.jsonpath.spi.json.JacksonJsonNodeJsonProvider;
 import com.jayway.jsonpath.spi.mapper.JacksonMappingProvider;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 public class InputEvent {
 
@@ -44,9 +45,10 @@ public class InputEvent {
       }
 
     public String asString() {
-        return new String(this.data);
+        return new String(this.data, StandardCharsets.UTF_8);
       }
 
+    @SuppressWarnings("TypeParameterUnusedInFormals") // caller-driven type inference, mirroring JsonPath.read
     public <T> T readPath(JsonPath value) {
         return this.jsonPathReader.read(value);
       }

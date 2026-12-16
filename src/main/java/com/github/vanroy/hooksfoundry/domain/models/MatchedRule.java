@@ -4,6 +4,7 @@ import lombok.Builder;
 import lombok.Getter;
 
 import java.util.Map;
+import java.util.UUID;
 
 @Builder
 public class MatchedRule {
@@ -13,6 +14,10 @@ public class MatchedRule {
     private final String tenantId;
     private final Rule rule;
     private final InputEvent inputEvent;
+
+    public UUID getRuleId() {
+        return this.rule.getId();
+    }
 
     public String transformPayload() {
         return this.rule.transformPayload(

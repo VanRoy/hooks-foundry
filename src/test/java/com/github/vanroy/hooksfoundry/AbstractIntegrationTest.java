@@ -30,6 +30,7 @@ import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
 import org.springframework.test.web.servlet.client.RestTestClient;
 
 import javax.sql.DataSource;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,8 +42,33 @@ import java.util.stream.Stream;
 import static org.assertj.db.api.Assertions.assertThat;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+// Fast retry budgets so retry / DLQ scenarios finish quickly. Lists bind from a single property
+// source, so the whole connector entry is redeclared here. Kept on the shared base class so
+// every IT reuses one context: a second context would join the same consumer groups.
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "hooks-foundry.connectors.kafka[0].name=main",
+        "hooks-foundry.connectors.kafka[0].concurrency=10",
+        "hooks-foundry.connectors.kafka[0].servers=localhost:9092",
+        "hooks-foundry.connectors.kafka[0].topic-pattern=orders",
+        "hooks-foundry.connectors.kafka[0].event-type=cloudevents",
+        // Tests delete and recreate the "orders" topic: refresh metadata quickly so the
+        // pattern subscription picks up the new topic (the Kafka default is 5 minutes)
+        "hooks-foundry.connectors.kafka[0].properties[metadata.max.age.ms]=1000",
+        "hooks-foundry.connectors.kafka[0].ingest-retry.max-attempts=2",
+        "hooks-foundry.connectors.kafka[0].ingest-retry.initial-backoff-ms=100",
+        "hooks-foundry.connectors.kafka[0].ingest-retry.max-backoff-ms=200",
+        "hooks-foundry.delivery.servers=localhost:9092",
+        "hooks-foundry.delivery.partitions=3",
+        "hooks-foundry.delivery.retry.max-attempts=" + AbstractIntegrationTest.DELIVERY_MAX_ATTEMPTS,
+        "hooks-foundry.delivery.retry.initial-interval=200ms",
+        "hooks-foundry.delivery.retry.multiplier=2.0",
+        "hooks-foundry.delivery.retry.max-interval=1s",
+        "hooks-foundry.delivery.retry.jitter=0.3",
+        "hooks-foundry.delivery.http.read-timeout=2s"
+})
 public abstract class AbstractIntegrationTest {
+
+    static final int DELIVERY_MAX_ATTEMPTS = 3;
 
     @LocalServerPort
     protected int port;
@@ -102,7 +128,7 @@ public abstract class AbstractIntegrationTest {
 
         ProducerRecord<String, Object> pr = new ProducerRecord<>(
                 topic, null, key, data, headers.entrySet().stream().<Header>map(
-                e -> new RecordHeader(e.getKey(), e.getValue().getBytes())).toList()
+                e -> new RecordHeader(e.getKey(), e.getValue().getBytes(StandardCharsets.UTF_8))).toList()
         );
         this.kafkaTemplate.send(pr).join();
     }
@@ -158,6 +184,7 @@ public abstract class AbstractIntegrationTest {
             return expected.equals(pgArray.toString());
         }
 
+        @Override
         public String toString() {
             return this.expected;
         }

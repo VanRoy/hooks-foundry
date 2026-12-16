@@ -1,11 +1,13 @@
 package com.github.vanroy.hooksfoundry.endpoints.apis;
 
+import com.github.vanroy.hooksfoundry.domain.exceptions.InvalidSigningKeyException;
 import com.github.vanroy.hooksfoundry.domain.usecases.CreateSubscriptionUseCase;
 import com.github.vanroy.hooksfoundry.endpoints.apis.dtos.CreateSubscriptionRequestBody;
 import com.github.vanroy.hooksfoundry.endpoints.apis.dtos.CreateSubscriptionResponseBody;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -30,8 +32,12 @@ public class SubscriptionController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public CreateSubscriptionResponseBody create(@PathVariable String tenantId, @Valid @RequestBody CreateSubscriptionRequestBody creationRequest) {
-        createUseCase.execute(creationRequest.toRequest(tenantId));
-        return new CreateSubscriptionResponseBody();
+        return CreateSubscriptionResponseBody.of(createUseCase.execute(creationRequest.toRequest(tenantId)));
+    }
+
+    @ExceptionHandler(InvalidSigningKeyException.class)
+    ProblemDetail invalidSigningKey(InvalidSigningKeyException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
     }
 /*
     @PutMapping("/{id}")

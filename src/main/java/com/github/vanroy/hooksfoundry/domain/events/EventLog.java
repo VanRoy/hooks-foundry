@@ -2,22 +2,29 @@ package com.github.vanroy.hooksfoundry.domain.events;
 
 import lombok.Builder;
 import lombok.Value;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * Delivery history of one event to one subscription (one row per {@code eventId}).
+ * Nullable fields are absent on rows written by older versions.
+ */
 @Value
 @Builder(toBuilder = true)
 public class EventLog {
     UUID id;
     UUID subscriptionId;
-    UUID eventId;
+    @Nullable UUID eventId;
+    @Nullable String eventType;
     String destination;
     EventLogStatus status;
     int attemptCount;
-    Instant lastAttemptAt;
-    String errorMessage;
-    String payload;
-    String signature;
+    @Nullable Instant lastAttemptAt;
+    @Nullable Integer lastHttpStatus;
+    @Nullable String errorMessage;
+    @Nullable String payload;
+    @Nullable String signature;
     Instant createdAt;
 }

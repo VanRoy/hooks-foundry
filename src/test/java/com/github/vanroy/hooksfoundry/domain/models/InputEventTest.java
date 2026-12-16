@@ -1,12 +1,12 @@
 package com.github.vanroy.hooksfoundry.domain.models;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
 import com.jayway.jsonpath.PathNotFoundException;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -14,11 +14,9 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 class InputEventTest {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
     @Test
     void createsInputEventFromString() throws IOException {
-        byte[] data = "{\"type\":\"user.created\",\"id\":\"123\"}".getBytes();
+        byte[] data = "{\"type\":\"user.created\",\"id\":\"123\"}".getBytes(StandardCharsets.UTF_8);
         InputEvent inputEvent = InputEvent.of(data);
 
         assertThat(inputEvent.asString()).isEqualTo("{\"type\":\"user.created\",\"id\":\"123\"}");
@@ -27,7 +25,7 @@ class InputEventTest {
 
     @Test
     void readsJsonNodeCorrectly() throws IOException {
-        byte[] data = "{\"name\":\"John\",\"age\":30}".getBytes();
+        byte[] data = "{\"name\":\"John\",\"age\":30}".getBytes(StandardCharsets.UTF_8);
         InputEvent inputEvent = InputEvent.of(data);
 
         JsonNode node = inputEvent.asJsonNode();
@@ -37,7 +35,7 @@ class InputEventTest {
 
     @Test
     void readsSinglePathValue() throws IOException {
-        byte[] data = "{\"user\":{\"name\":\"Alice\"}}".getBytes();
+        byte[] data = "{\"user\":{\"name\":\"Alice\"}}".getBytes(StandardCharsets.UTF_8);
         InputEvent inputEvent = InputEvent.of(data);
 
         String name = inputEvent.readPath(JsonPath.compile("$.user.name"), String.class);
@@ -46,7 +44,7 @@ class InputEventTest {
 
     @Test
     void readsComplexPathValue() throws IOException {
-        byte[] data = "{\"data\":{\"items\":[{\"id\":1},{\"id\":2}]}}".getBytes();
+        byte[] data = "{\"data\":{\"items\":[{\"id\":1},{\"id\":2}]}}".getBytes(StandardCharsets.UTF_8);
         InputEvent inputEvent = InputEvent.of(data);
 
         JsonNode items = inputEvent.readPath(JsonPath.compile("$.data.items"));
@@ -56,7 +54,7 @@ class InputEventTest {
 
     @Test
     void throwsExceptionForInvalidJson() {
-        byte[] data = "{invalid json}".getBytes();
+        byte[] data = "{invalid json}".getBytes(StandardCharsets.UTF_8);
 
         assertThatThrownBy(() -> InputEvent.of(data))
                 .isInstanceOf(IOException.class)
@@ -66,7 +64,7 @@ class InputEventTest {
     @Test
     void convertsToCorrectStringRepresentation() throws IOException {
         String original = "{\"test\":\"value\",\"number\":42}";
-        byte[] data = original.getBytes();
+        byte[] data = original.getBytes(StandardCharsets.UTF_8);
         InputEvent inputEvent = InputEvent.of(data);
 
         assertThat(inputEvent.asString()).isEqualTo(original);
@@ -74,7 +72,7 @@ class InputEventTest {
 
      @Test
     void readsEmptyObject() throws IOException {
-        byte[] data = "{}".getBytes();
+        byte[] data = "{}".getBytes(StandardCharsets.UTF_8);
         InputEvent inputEvent = InputEvent.of(data);
 
         assertThat(inputEvent.asJsonNode().isEmpty()).isTrue();
@@ -84,7 +82,7 @@ class InputEventTest {
 
     @Test
     void readsEmptyArray() throws IOException {
-        byte[] data = "[]".getBytes();
+        byte[] data = "[]".getBytes(StandardCharsets.UTF_8);
         InputEvent inputEvent = InputEvent.of(data);
 
         assertThat(inputEvent.asJsonNode().isArray()).isTrue();
@@ -94,7 +92,7 @@ class InputEventTest {
     @Test
     void parsesNestedJsonPath() throws IOException {
         String json = "{\"event\":\"user.login\",\"user\":{\"profile\":{\"email\":\"test@example.com\"}}}";
-        byte[] data = json.getBytes();
+        byte[] data = json.getBytes(StandardCharsets.UTF_8);
         InputEvent inputEvent = InputEvent.of(data);
 
         String eventName = inputEvent.readPath(JsonPath.compile("$.event"), String.class);

@@ -4,8 +4,6 @@ spring:
   threads:
     virtual:
       enabled: true
-  jpa:
-    open-in-view: false
   mvc:
     problemdetails:
       enabled: true
@@ -27,9 +25,24 @@ hooks-foundry:
   #     topics : ['']
         topicPattern : 'orders'
         eventType: 'cloudevents'
+  delivery:
+    servers: 'localhost:9092'
+    topic: 'hooks-foundry.deliveries'
+    concurrency: 10
+    partitions: 12
+    replication-factor: 1
+    http:
+      connect-timeout: 5s
+      read-timeout: 15s
+    retry:
+      # 10s, 20s, 40s ... capped at 1h (each ±30%): ~23h of retries over 10 retry topics
+      max-attempts: 30
+      initial-interval: 10s
+      multiplier: 2.0
+      max-interval: 1h
+      jitter: 0.3
 
 logging:
   level:
     org.apache.kafka: warn
-    org.springframework.kafka: debug
-    org.springframework.jdbc.core.JdbcTemplate: debug
+    org.springframework.kafka: info

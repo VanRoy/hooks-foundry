@@ -2,90 +2,59 @@ package com.github.vanroy.hooksfoundry.domain.usecases;
 
 import com.github.vanroy.hooksfoundry.domain.events.EventLog;
 import com.github.vanroy.hooksfoundry.domain.events.EventLogStatus;
-import com.github.vanroy.hooksfoundry.domain.models.Event;
-import com.github.vanroy.hooksfoundry.domain.ports.EventSender;
+import com.github.vanroy.hooksfoundry.domain.models.Delivery;
+import com.github.vanroy.hooksfoundry.domain.ports.DeliveryPublisher;
 import com.github.vanroy.hooksfoundry.domain.ports.WebhookEventLogRepository;
-import com.github.vanroy.hooksfoundry.endpoints.apis.dtos.ReplayWebhookResponseDTO;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
+/**
+ * Re-enqueues a past delivery. It goes through the regular delivery pipeline again,
+ * with a fresh retry budget, so the call returns as soon as the delivery is queued.
+ */
+@Slf4j
+@Service
 @RequiredArgsConstructor
 public class ReplayWebhookUseCase {
 
-    private final EventSender eventSender;
+    private final DeliveryPublisher deliveryPublisher;
     private final WebhookEventLogRepository eventLogRepository;
 
-    public ReplayWebhookResponseDTO replayWebhook(UUID subscriptionId, UUID webhookId) {
-        Optional<EventLog> logOpt = eventLogRepository.findById(webhookId);
-        if (logOpt.isEmpty()) {
-            return new ReplayWebhookResponseDTO(webhookId, false, 0, "NOT_FOUND");
+    public Result replayWebhook(UUID subscriptionId, UUID webhookId) {
+        EventLog eventLog = eventLogRepository.findById(webhookId)
+                .filter(e -> e.getSubscriptionId().equals(subscriptionId))
+                .orElse(null);
+        if (eventLog == null) {
+            return new Result(webhookId, false, 0, "NOT_FOUND");
+        }
+        if (eventLog.getStatus() == EventLogStatus.SUCCESS) {
+            return new Result(webhookId, false, eventLog.getAttemptCount(), "ALREADY_SUCCESSFUL");
         }
 
-        EventLog _log = logOpt.get();
-        if (_log.getStatus() == EventLogStatus.SUCCESS) {
-            return new ReplayWebhookResponseDTO(webhookId, false, _log.getAttemptCount(), "ALREADY_SUCCESSFUL");
+        UUID eventId = eventLog.getEventId();
+        String eventType = eventLog.getEventType();
+        String payload = eventLog.getPayload();
+        if (eventId == null || eventType == null || payload == null) {
+            // Rows written before deliveries were tracked per event cannot be rebuilt
+            return new Result(webhookId, false, eventLog.getAttemptCount(), "NOT_REPLAYABLE");
         }
 
-        List<EventLog> subscriptionLogs = eventLogRepository.findBySubscriptionId(subscriptionId);
-        List<EventLog> eventLogs = subscriptionLogs.stream()
-                .filter(e -> e.getId().equals(webhookId))
-                .toList();
-
-        if (eventLogs.isEmpty()) {
-            return new ReplayWebhookResponseDTO(webhookId, false, 0, "NOT_FOUND");
-        }
-
-        EventLog eventLog = eventLogs.get(0);
-        if (eventLog.getAttemptCount() >= 10) {
-            return new ReplayWebhookResponseDTO(webhookId, false, 10, "MAX_RETRIES_EXCEEDED");
-        }
-
+        // Mark first: the delivery may complete (and record SUCCESS) before publish() returns
+        eventLogRepository.updateStatusByEventId(eventId, EventLogStatus.PENDING, null);
         try {
-            Event event = Event.builder()
-                    .id(eventLog.getId())
-                    .subscriptionId(eventLog.getSubscriptionId())
-                    .type("webhook.replayed")
-                    .destination(eventLog.getDestination())
-                    .signature(eventLog.getSignature())
-                    .payload(eventLog.getPayload())
-                    .build();
+            deliveryPublisher.publish(List.of(new Delivery(eventId, subscriptionId, eventType, payload)));
+        } catch (RuntimeException e) {
+            eventLogRepository.updateStatusByEventId(eventId, eventLog.getStatus(), eventLog.getErrorMessage());
+            throw e;
+        }
+        log.info("Delivery {} re-queued for subscription {}", eventId, subscriptionId);
+        return new Result(webhookId, true, eventLog.getAttemptCount(), "QUEUED");
+    }
 
-            if (true) {
-                eventSender.send(event);
-
-                EventLog updatedLog = eventLogRepository.updateStatus(
-                        webhookId,
-                        EventLogStatus.SUCCESS,
-                        null
-                );
-                return new ReplayWebhookResponseDTO(
-                        webhookId,
-                        true,
-                        updatedLog.getAttemptCount(),
-                        "SUCCESS"
-                );
-             }
-
-         } catch (Exception e) {
-            java.util.logging.Logger logger = java.util.logging.Logger.getLogger(ReplayWebhookUseCase.class.getName());
-            logger.warning("Retry failed for webhook " + webhookId + ": " + e.getMessage());
-            EventLog updatedLog = eventLogRepository.incrementAttempt(webhookId);
-            eventLogRepository.updateStatus(
-                    webhookId,
-                    EventLogStatus.FAILED,
-                    "Retry failed: " + e.getMessage()
-            );
-            return new ReplayWebhookResponseDTO(
-                    webhookId,
-                    false,
-                    updatedLog.getAttemptCount(),
-                    "FAILED"
-            );
-         }
-
-        return new ReplayWebhookResponseDTO(webhookId, false, 0, "ERROR");
-     }
+    public record Result(UUID webhookId, boolean replayed, int attemptCount, String status) {
+    }
 }

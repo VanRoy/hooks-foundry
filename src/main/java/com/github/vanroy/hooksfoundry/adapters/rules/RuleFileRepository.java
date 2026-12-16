@@ -8,6 +8,7 @@ import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Repository;
 import org.yaml.snakeyaml.Yaml;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -27,16 +28,18 @@ public class RuleFileRepository implements RuleRepository {
     @SneakyThrows
     public Collection<Rule> findAll() {
 
-        var resource = resourceLoader.getResource("classpath:rules/orders.yaml");
+        var location = "classpath:rules/orders.yaml";
+        var resource = resourceLoader.getResource(location);
 
         var rule = y.loadAs(resource.getInputStream(), RuleEntity.class);
 
-        return Stream.of(toRule(rule)).toList();
+        return Stream.of(toRule(location, rule)).toList();
     }
 
-    private Rule toRule(RuleEntity entity) {
+    private Rule toRule(String location, RuleEntity entity) {
         return Rule.builder()
-                .id(UUID.randomUUID())
+                // Stable across restarts: event ids are derived from it
+                .id(UUID.nameUUIDFromBytes(location.getBytes(StandardCharsets.UTF_8)))
                 .tenantIdPath(entity.getTenantIdPath())
                 .eventType(entity.getEventType())
                 .eventTypePath(entity.getEventTypePath())
