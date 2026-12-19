@@ -5,7 +5,6 @@ import com.github.vanroy.hooksfoundry.domain.models.InputEvent;
 import com.github.vanroy.hooksfoundry.domain.models.MatchedRule;
 import com.github.vanroy.hooksfoundry.domain.models.RuleMatcher;
 import com.github.vanroy.hooksfoundry.domain.models.Subscription;
-import com.github.vanroy.hooksfoundry.domain.ports.DeliveryPublisher;
 import com.github.vanroy.hooksfoundry.domain.ports.RuleRepository;
 import com.github.vanroy.hooksfoundry.domain.ports.SubscriptionRepository;
 import lombok.extern.slf4j.Slf4j;
@@ -18,34 +17,32 @@ import java.util.UUID;
 
 /**
  * Ingest stage: matches an input event against the rules and fans it out into one
- * {@link Delivery} per enabled subscription. HTTP delivery and its retries happen
- * asynchronously in the delivery stage, so a slow or failing endpoint never blocks ingestion.
+ * {@link Delivery} per enabled subscription. The deliveries are then attempted in place
+ * ({@link DeliverInPlaceUseCase}); only failed ones are rescheduled by the messaging layer.
  */
 @Slf4j
 @Service
 public class ProcessInputEventUseCase {
 
-    private final DeliveryPublisher deliveryPublisher;
     private final SubscriptionRepository subscriptionRepository;
     private final RuleMatcher ruleMatcher;
 
-    public ProcessInputEventUseCase(DeliveryPublisher deliveryPublisher, RuleRepository ruleRepository,
-                                    SubscriptionRepository subscriptionRepository) {
-        this.deliveryPublisher = deliveryPublisher;
+    public ProcessInputEventUseCase(RuleRepository ruleRepository, SubscriptionRepository subscriptionRepository) {
         this.ruleMatcher = new RuleMatcher(ruleRepository.findAll());
         this.subscriptionRepository = subscriptionRepository;
     }
 
     /**
      * @param inputEvent the parsed input event
-     * @param sourceId   stable identifier of the input (e.g. {@code topic/partition/offset}); event ids are
-     *                   derived from it, so re-processing the same input yields the same ids
+     * @param sourceId   stable identifier of the input (producer event id, or e.g. {@code topic/partition/offset});
+     *                   event ids are derived from it, so re-processing the same input yields the same ids
+     * @param connector  name of the connector the event was read from
      */
-    public void execute(InputEvent inputEvent, String sourceId) {
+    public List<Delivery> plan(InputEvent inputEvent, String sourceId, String connector) {
         var matchedRules = this.ruleMatcher.evaluate(inputEvent);
         if (matchedRules.isEmpty()) {
             log.atDebug().addArgument(inputEvent::asString).log("Not matched event : {}");
-            return;
+            return List.of();
         }
 
         List<Delivery> deliveries = new ArrayList<>();
@@ -61,14 +58,13 @@ public class ProcessInputEventUseCase {
                         eventId(sourceId, rule, subscription),
                         subscription.getId(),
                         rule.getEventType(),
-                        payload));
+                        payload,
+                        connector));
             }
         }
 
-        log.info("Matched {} rules, publishing {} deliveries", matchedRules.size(), deliveries.size());
-        if (!deliveries.isEmpty()) {
-            this.deliveryPublisher.publish(deliveries);
-        }
+        log.info("Matched {} rules, {} deliveries", matchedRules.size(), deliveries.size());
+        return deliveries;
     }
 
     private static UUID eventId(String sourceId, MatchedRule rule, Subscription subscription) {

@@ -1,0 +1,7 @@
+name: hooks-foundry
+title: Hooks Foundry
+# Unversioned until the first release; switch to the release line (e.g. '1.0') afterwards
+version: ~
+start_page: index.adoc
+nav:
+  - modules/ROOT/nav.adoc

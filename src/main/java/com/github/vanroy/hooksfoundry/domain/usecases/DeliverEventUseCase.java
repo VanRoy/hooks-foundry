@@ -100,6 +100,7 @@ public class DeliverEventUseCase {
                 .errorMessage(error)
                 .payload(delivery.payload())
                 .signature(signature)
+                .connector(delivery.connector())
                 .createdAt(now)
                 .build());
     }

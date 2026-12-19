@@ -1,0 +1,9 @@
+# Keep the build context to what the Dockerfile needs
+*
+!gradlew
+!gradle/
+!settings.gradle.kts
+!build.gradle.kts
+!lombok.config
+!src/
+src/test/

@@ -1,0 +1,142 @@
+= Docker
+:description: Run the Hooks Foundry native image and configure it.
+
+Hooks Foundry ships as a container image built as a GraalVM native executable.
+The image starts in about a second, uses little memory, and runs as a non-root user on a distroless base.
+
+[source,shell,subs=attributes+]
+----
+docker pull {image}:latest
+----
+
+== Tags
+
+[cols="1,3"]
+|===
+|Tag |Content
+
+|`latest`, `X.Y.Z`, `X.Y`
+|Released versions (Git tags `vX.Y.Z`).
+
+|`edge`
+|The latest build of the `main` branch.
+
+|`sha-<commit>`
+|One specific build.
+|===
+
+The images are multi-architecture: `linux/amd64` and `linux/arm64`.
+
+== Requirements
+
+* PostgreSQL 14 or later.
+  The schema is created and migrated automatically at startup (Flyway).
+* Apache Kafka 3.x or later, or a compatible service such as Redpanda, Amazon MSK or Confluent Cloud.
+  Hooks Foundry creates its internal topics itself, so its user needs the right to create topics.
+  Otherwise, create them beforehand (see xref:operations.adoc#kafka-topics[Kafka topics]).
+
+== Configuration
+
+There are two ways to configure the image, and you can combine them:
+
+[tabs]
+====
+Mounted files::
++
+Mount a directory on `/etc/hooks-foundry`, holding:
++
+* `application.yaml`: the settings (see xref:configuration.adoc[]).
+* `rules/*.yaml` (or `*.yml`): the xref:rules/index.adoc[rule files].
++
+[source,shell,subs=attributes+]
+----
+docker run -d -p 8080:8080 \
+  -v "$PWD/config:/etc/hooks-foundry:ro" \
+  {image}:latest
+----
+
+Environment variables::
++
+Every setting has an environment variable form.
+Uppercase the property, replace `.` and `-` with `_`, and use `_<n>_` for list indexes:
++
+[source,shell,subs=attributes+]
+----
+docker run -d -p 8080:8080 \
+  -e SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/hooks \
+  -e SPRING_DATASOURCE_USERNAME=hooks \
+  -e SPRING_DATASOURCE_PASSWORD=secret \
+  -e HOOKS_FOUNDRY_CONNECTORS_KAFKA_0_NAME=main \
+  -e HOOKS_FOUNDRY_CONNECTORS_KAFKA_0_SERVERS=kafka:9092 \
+  -e HOOKS_FOUNDRY_CONNECTORS_KAFKA_0_TOPICS=orders \
+  -e HOOKS_FOUNDRY_DELIVERY_SERVERS=kafka:9092 \
+  -v "$PWD/rules:/etc/hooks-foundry/rules:ro" \
+  {image}:latest
+----
+====
+
+TIP: A common setup keeps the structure in `application.yaml` (connectors, topics, retry policy) and passes secrets through environment variables, such as `SPRING_DATASOURCE_PASSWORD` or a Kafka SASL password.
+
+The image presets two variables:
+
+[cols="2,3"]
+|===
+|Variable |Default
+
+|`SPRING_CONFIG_ADDITIONAL_LOCATION`
+|`optional:file:/etc/hooks-foundry/`.
+Also loads `application-<profile>.yaml` for the active profiles (`SPRING_PROFILES_ACTIVE`).
+
+|`HOOKS_FOUNDRY_RULES_LOCATIONS`
+|`file:/etc/hooks-foundry/rules/*.yaml,file:/etc/hooks-foundry/rules/*.yml`
+|===
+
+The image contains no rules.
+Without rule files, Hooks Foundry starts but delivers nothing, and logs a warning.
+
+== Ports and endpoints
+
+[cols="1,3"]
+|===
+|Path |Purpose
+
+|`:8080/tenants/\{tenantId}/subscriptions`
+|Subscription API (see xref:subscriptions.adoc[]).
+
+|`:8080/api/webhook-events`
+|Delivery log and replay API.
+
+|`:8080/ui`
+|Admin console.
+
+|`:8080/actuator/health/liveness`, `:8080/actuator/health/readiness`
+|Health probes.
+|===
+
+WARNING: The APIs and the admin console have no authentication yet.
+Don't expose port 8080 publicly.
+Keep it on a private network, or behind a gateway that authenticates the callers.
+
+== Runtime
+
+* The image has no shell.
+  Debug it with `docker logs` and the actuator endpoints, or with an ephemeral debug container (`kubectl debug`).
+* The process runs as UID/GID `65532` (`nonroot`).
+  Mounted files only need to be readable.
+* Logs go to standard output.
+  Set log levels with `LOGGING_LEVEL_<package>`, for example `LOGGING_LEVEL_COM_GITHUB_VANROY_HOOKSFOUNDRY=debug`.
+* On `SIGTERM`, the HTTP server and the Kafka consumers shut down gracefully.
+  In-flight deliveries finish, and their offsets are committed.
+* Sizing: a 256 MiB memory limit is enough to start.
+  Memory grows with `concurrency` and payload sizes, so check the actual usage under load.
+
+== Building the image
+
+The `Dockerfile` at the repository root compiles the native executable in a GraalVM container, so you only need Docker:
+
+[source,shell]
+----
+docker build -t hooks-foundry .
+----
+
+The native compilation needs about 6 GiB of memory available to Docker, and takes several minutes.

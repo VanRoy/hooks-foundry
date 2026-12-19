@@ -1,0 +1,30 @@
+# Builds the documentation site:  npm ci && npm run docs  ->  build/site
+site:
+  title: Hooks Foundry
+  url: https://vanroy.github.io/hooks-foundry
+  start_page: hooks-foundry::index.adoc
+content:
+  sources:
+    # The local worktree (uncommitted changes included), whatever branch is checked out
+    - url: .
+      branches: HEAD
+      start_path: docs
+ui:
+  bundle:
+    url: https://gitlab.com/antora/antora-ui-default/-/jobs/artifacts/HEAD/raw/build/ui-bundle.zip?job=bundle-stable
+    snapshot: true
+asciidoc:
+  attributes:
+    # Shared values, used as {image} etc. in pages
+    image: ghcr.io/vanroy/hooks-foundry
+    repo-url: https://github.com/vanroy/hooks-foundry
+    page-pagination: ''
+    idprefix: ''
+    idseparator: '-'
+  extensions:
+    - '@asciidoctor/tabs'
+output:
+  dir: ./build/site
+runtime:
+  log:
+    failure_level: warn

@@ -26,5 +26,7 @@ public class EventLog {
     @Nullable String errorMessage;
     @Nullable String payload;
     @Nullable String signature;
+    /** Input connector the event came from; replays go back through its transport. */
+    @Nullable String connector;
     Instant createdAt;
 }

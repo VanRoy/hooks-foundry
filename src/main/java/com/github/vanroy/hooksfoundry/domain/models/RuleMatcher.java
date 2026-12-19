@@ -1,16 +1,17 @@
 package com.github.vanroy.hooksfoundry.domain.models;
 
-import lombok.extern.slf4j.Slf4j;
 import software.amazon.event.ruler.GenericMachine;
 
 import java.io.IOException;
 import java.util.Collection;
 
-@Slf4j
 public class RuleMatcher {
 
-    GenericMachine<Rule> eventMachine = GenericMachine.<Rule>builder().build();
+    private final GenericMachine<Rule> eventMachine = GenericMachine.<Rule>builder().build();
 
+    /**
+     * @throws IllegalArgumentException when a rule pattern is not a valid Event Ruler pattern
+     */
     public RuleMatcher(Collection<Rule> rules) {
         rules.forEach(this::addRule);
     }
@@ -18,8 +19,8 @@ public class RuleMatcher {
     private void addRule(Rule rule) {
         try {
             this.eventMachine.addRule(rule, rule.getPattern());
-        } catch (IOException e) {
-            log.error("Invalid rule pattern : {}", rule.getPattern());
+        } catch (IOException | RuntimeException e) {
+            throw new IllegalArgumentException("Invalid pattern for rule '" + rule.getKey() + "': " + e.getMessage(), e);
         }
     }
 

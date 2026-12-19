@@ -1,0 +1,107 @@
+= Getting started
+:description: Run Hooks Foundry, PostgreSQL and Kafka locally, and deliver a first webhook.
+
+This guide starts a complete stack with Docker Compose: PostgreSQL, Kafka, a sample webhook receiver and Hooks Foundry.
+It then delivers a first webhook.
+
+.Prerequisites
+* Docker with Compose v2.
+* A clone of the {repo-url}[repository]; the files used here are in `examples/quickstart`.
+
+== 1. Start the stack
+
+[source,shell]
+----
+cd examples/quickstart
+docker compose up -d
+----
+
+Hooks Foundry reads its configuration from the mounted `config` directory:
+
+[source,yaml]
+.config/application.yaml
+----
+include::example$quickstart/config/application.yaml[]
+----
+
+The connector consumes the `orders` topic.
+The quickstart broker creates topics on first use.
+In production, create your input topics with the partition count you need.
+
+== 2. Look at the rules
+
+The rules decide which events become webhooks:
+
+[source,yaml]
+.config/rules/orders.yaml
+----
+include::example$quickstart/config/rules/orders.yaml[]
+----
+
+Events of type `com.example.order.created` become `order.created` webhooks.
+The webhooks go to the subscriptions of the tenant found in `data.customerId`.
+xref:rules/index.adoc[] explains every field.
+
+== 3. Subscribe to an event type
+
+Create a subscription for tenant `acme` that points to the sample receiver:
+
+[source,shell]
+----
+curl -s -X POST localhost:8080/tenants/acme/subscriptions \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "ACME orders", "url": "http://receiver:8080/webhooks", "event_types": ["order.created"]}'
+----
+
+The response contains the subscription id and its `whsec_` signing secret.
+Give the secret to the subscriber so they can verify the webhooks (see xref:subscriptions.adoc[]).
+
+== 4. Publish an event
+
+[source,shell]
+----
+docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh \
+  --bootstrap-server kafka:9094 --topic orders < order-created.json
+----
+
+[source,json]
+.order-created.json
+----
+include::example$quickstart/order-created.json[]
+----
+
+== 5. Check the webhook
+
+The receiver records every request it gets:
+
+[source,shell]
+----
+curl -s localhost:8888/__admin/requests | jq '.requests[0].request | {url, headers, body}'
+----
+
+You should see a `POST /webhooks` with `webhook-id`, `webhook-timestamp` and `webhook-signature` headers.
+The body is shaped by the rule's template:
+
+[source,json]
+----
+{
+  "type": "order.created",
+  "order_id": "ORD-1001",
+  "total": 42.5,
+  "items": [{"sku": "PASTA-500", "quantity": 2}]
+}
+----
+
+The admin console at http://localhost:8080/ui shows the subscription and the delivery.
+
+== Clean up
+
+[source,shell]
+----
+docker compose down -v
+----
+
+== Next steps
+
+* xref:rules/index.adoc[Write your own rules].
+* xref:installation/docker.adoc[Configure the image] for your PostgreSQL and Kafka.

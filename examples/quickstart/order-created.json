@@ -1,0 +1,1 @@
+{"specversion":"1.0","id":"0f6c2a4e-1d1b-4c55-9a5e-3b1f1f0b9a01","source":"/shop","type":"com.example.order.created","time":"2026-12-19T10:00:00Z","data":{"customerId":"acme","orderId":"ORD-1001","total":42.5,"items":[{"sku":"PASTA-500","quantity":2}]}}

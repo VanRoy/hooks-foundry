@@ -16,6 +16,21 @@ spring:
     serialization:
       fail-on-empty-beans: false
 
+server:
+  # Finish in-flight requests on SIGTERM (rolling deployments)
+  shutdown: graceful
+
+management:
+  endpoint:
+    health:
+      # /actuator/health/liveness and /actuator/health/readiness, for container orchestrators
+      probes:
+        enabled: true
+
+gg:
+  jte:
+    use-precompiled-templates: true
+
 hooks-foundry:
   connectors:
     kafka:
@@ -24,18 +39,27 @@ hooks-foundry:
         servers: 'localhost:9092'
   #     topics : ['']
         topicPattern : 'orders'
-        eventType: 'cloudevents'
+        format: 'raw'
+  # Amazon SQS queues (EventBridge rules, SNS topics, S3 notifications, EventBridge Pipes, ...):
+  #   sqs:
+  #     - name: 'orders-bus'
+  #       queue-url: 'https://sqs.eu-west-1.amazonaws.com/123456789012/hooks-foundry-orders'
+  #       region: 'eu-west-1'
+  #       format: 'eventbridge'   # raw | sns | eventbridge | cloudevents
+  # Webhooks are delivered straight from the input message; failed deliveries are retried through
+  # the connector's transport (SQS visibility timeout, or the Kafka retry topics below)
   delivery:
-    servers: 'localhost:9092'
-    topic: 'hooks-foundry.deliveries'
-    concurrency: 10
-    partitions: 12
-    replication-factor: 1
+    kafka:
+      # Retry topics of the Kafka connectors' deliveries (not used without Kafka connectors)
+      servers: 'localhost:9092'
+      concurrency: 10
+      partitions: 12
+      replication-factor: 1
     http:
       connect-timeout: 5s
       read-timeout: 15s
     retry:
-      # 10s, 20s, 40s ... capped at 1h (each ±30%): ~23h of retries over 10 retry topics
+      # 10s, 20s, 40s ... capped at 1h (each ±30%): ~23h of retries (Kafka: over 10 retry topics)
       max-attempts: 30
       initial-interval: 10s
       multiplier: 2.0

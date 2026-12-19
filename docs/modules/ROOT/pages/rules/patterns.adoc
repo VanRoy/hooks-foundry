@@ -1,0 +1,150 @@
+= Matching patterns
+:description: Event Ruler pattern syntax used by the pattern field of a rule.
+
+A rule's `pattern` is an https://github.com/aws/event-ruler[Event Ruler] pattern.
+It uses the same syntax as Amazon EventBridge event patterns.
+A pattern mirrors the structure of the event.
+Each tested field lists its *allowed values* in an array, and the event matches when every tested field matches one of them.
+
+[source,json]
+----
+{
+  "type": ["com.example.order.created"],
+  "data": {
+    "country": ["FR", "BE"],
+    "total": [{ "numeric": [">=", 100] }]
+  }
+}
+----
+
+This pattern means: `type` is `com.example.order.created` *and* `data.country` is `FR` or `BE` *and* `data.total` is at least 100.
+Fields that the pattern doesn't mention are ignored.
+
+[NOTE]
+====
+* Values in a pattern are *always arrays*, even for a single value: `["x"]`, not `"x"`.
+* An array in the *event* matches if *any* of its elements matches.
+* Matching is case-sensitive, except with `equals-ignore-case`.
+====
+
+== Operators
+
+The examples below are tested against this event:
+
+[source,json]
+----
+{
+  "type": "com.example.order.created",
+  "source": "/shop/eu",
+  "data": {
+    "customerId": "acme",
+    "country": "FR",
+    "total": 120,
+    "coupon": null,
+    "tags": ["gift", "express"],
+    "clientIp": "10.0.0.12"
+  }
+}
+----
+
+[cols="2,3,1"]
+|===
+|Operator |Pattern |Matches
+
+|Exact value
+|`{"type": ["com.example.order.created"]}`
+|yes
+
+|One of several values
+|`{"data": {"country": ["FR", "BE"]}}`
+|yes
+
+|Prefix
+|`{"source": [{"prefix": "/shop/"}]}`
+|yes
+
+|Suffix
+|`{"type": [{"suffix": ".created"}]}`
+|yes
+
+|Case-insensitive
+|`{"data": {"country": [{"equals-ignore-case": "fr"}]}}`
+|yes
+
+|Wildcard (`*`)
+|`{"type": [{"wildcard": "com.example.*.created"}]}`
+|yes
+
+|Anything but
+|`{"data": {"country": [{"anything-but": ["US", "CA"]}]}}`
+|yes
+
+|Anything but a prefix
+|`{"source": [{"anything-but": {"prefix": "/test"}}]}`
+|yes
+
+|Numeric range
+|`{"data": {"total": [{"numeric": [">", 100, "\<=", 500]}]}}`
+|yes
+
+|Field exists
+|`{"data": {"customerId": [{"exists": true}]}}`
+|yes
+
+|Field is absent
+|`{"data": {"refund": [{"exists": false}]}}`
+|yes
+
+|Null value
+|`{"data": {"coupon": [null]}}`
+|yes
+
+|Array element
+|`{"data": {"tags": ["express"]}}`
+|yes
+
+|IP range (CIDR)
+|`{"data": {"clientIp": [{"cidr": "10.0.0.0/24"}]}}`
+|yes
+
+|Does not match
+|`{"type": ["com.example.order.cancelled"]}`
+|no
+|===
+
+== Combining conditions
+
+All the fields of a pattern must match (*and*).
+Use `$or` for alternatives across *different* fields:
+
+[source,json]
+----
+{
+  "type": ["com.example.order.created"],
+  "$or": [
+    { "data": { "total": [{ "numeric": [">=", 1000] }] } },
+    { "data": { "tags": ["vip"] } }
+  ]
+}
+----
+
+For alternatives on the *same* field, list the values: `"country": ["FR", "BE"]`.
+
+== Matching every event
+
+A pattern must test at least one field: the empty pattern `{}` is rejected.
+To forward all the events of your topics, each with its own type, test a field that every event has:
+
+[source,yaml]
+----
+id: everything
+pattern: '{"type": [{"exists": true}]}'
+eventTypePath: $.type
+tenantIdPath: $.data.customerId
+----
+
+== Performance
+
+Event Ruler compiles all the patterns into a single state machine, so matching cost barely depends on the number of rules.
+Prefer the cheaper operators, such as exact values, `prefix`, `suffix` and `numeric`.
+Patterns with several wildcards are the most expensive.

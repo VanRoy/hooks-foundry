@@ -1,0 +1,350 @@
+= Configuration reference
+:description: Every Hooks Foundry setting, with its environment variable.
+
+Hooks Foundry is a Spring Boot application, so settings come from YAML files and environment variables.
+Environment variables take precedence.
+
+* In the Docker image, `/etc/hooks-foundry/application.yaml` is loaded when present (see xref:installation/docker.adoc#configuration[Docker configuration]).
+* *Environment variable names*: uppercase the property, replace `.` and `-` with `_`, and replace list indexes `[n]` with `_n_`.
+  For example, `hooks-foundry.connectors.kafka[0].servers` becomes `HOOKS_FOUNDRY_CONNECTORS_KAFKA_0_SERVERS`.
+* Durations accept `500ms`, `10s`, `5m`, `1h`, `1d`.
+
+NOTE: A YAML list replaces any list defined earlier *as a whole*, so redeclare every connector when you override one.
+The map keys of `properties` contain dots, which environment variables can't express: set those in YAML.
+
+== Database
+
+[cols="3,1,3"]
+|===
+|Property |Default |Description
+
+|`spring.datasource.url`
+|_none_
+|JDBC URL, e.g. `jdbc:postgresql://db:5432/hooks`. *Required.*
+
+|`spring.datasource.username` / `password`
+|_none_
+|Credentials. The user must be allowed to create tables: the schema is migrated at startup (Flyway).
+
+|`spring.datasource.hikari.maximum-pool-size`
+|`10`
+|Connection pool size. Raise it with the delivery concurrency.
+|===
+
+Any other `spring.datasource.*` / `spring.flyway.*` setting of Spring Boot applies.
+
+[#connectors]
+== Input connectors
+
+Connectors read your events: Kafka topics (`hooks-foundry.connectors.kafka[]`) and Amazon SQS queues (`hooks-foundry.connectors.sqs[]`).
+Every message goes through the xref:rules/index.adoc[rules], and its webhooks are delivered while the message is being consumed.
+Configure any mix of them: Kafka isn't needed when you only use SQS connectors.
+
+[#input-formats]
+=== Input formats
+
+The `format` of a connector tells how its messages are wrapped.
+It decides what the rules match, and which id keeps the `webhook-id` of an event identical when the message is redelivered.
+
+[cols="1,3,2"]
+|===
+|`format` |Rules match |Event id derived from
+
+|`raw` (default)
+|The message, as is.
+|The message's position (Kafka topic, partition and offset) or SQS message id.
+
+|`sns`
+|The `Message` of an Amazon SNS notification. Without an SNS envelope (raw message delivery), the message itself.
+|The SNS `MessageId`.
+
+|`eventbridge`
+|The whole Amazon EventBridge event: `source`, `detail-type`, `detail`, ...
+|The event `id`.
+
+|`cloudevents`
+|The whole CloudEvent in structured JSON mode: `type`, `source`, `data`, ...
+|`source` and `id`.
+|===
+
+A message that doesn't match its format, e.g. an EventBridge connector receiving something without `id`, `source` and `detail`, can never be processed: it is dead-lettered like invalid JSON.
+
+[#kafka-connectors]
+=== Kafka: `hooks-foundry.connectors.kafka[]`
+
+Each Kafka connector consumes one or more topics.
+
+[source,yaml]
+----
+hooks-foundry:
+  connectors:
+    kafka:
+      - name: main
+        servers: broker-1:9092,broker-2:9092
+        topics: [orders, shipments]
+        concurrency: 6
+        properties:
+          security.protocol: SASL_SSL
+          sasl.mechanism: SCRAM-SHA-512
+          sasl.jaas.config: >-
+            org.apache.kafka.common.security.scram.ScramLoginModule required
+            username="hooks-foundry" password="${KAFKA_PASSWORD}";
+----
+
+[cols="3,1,3"]
+|===
+|Property |Default |Description
+
+|`name`
+|`kafka-<index>`
+|Connector name. The consumer group is `hooks-foundry-<name>`, and each delivery records it for xref:operations.adoc#replay[replays].
+
+|`servers`
+|_none_
+|Kafka bootstrap servers. *Required.*
+
+|`topics`
+|_none_
+|Topics to consume.
+
+|`topic-pattern`
+|_none_
+|Regular expression of the topics to consume, instead of `topics`.
+Topics created later are picked up when the consumer metadata refreshes (`properties.metadata.max.age.ms`, 5 minutes by default).
+
+|`concurrency`
+|`10`
+|Consumer threads.
+More threads than partitions stay idle.
+
+|`properties`
+|_empty_
+|Extra Kafka client settings (`security.protocol`, `sasl.\*`, `ssl.*`, `auto.offset.reset`, `group.id`, ...).
+They override the defaults.
+`$\{ENV_VAR}` placeholders are resolved.
+
+|`dlq-topic`
+|`hooks-foundry.ingest-dlq`
+|Where records that can't be processed go: invalid JSON, a missing tenant or event type, or retries exhausted.
+
+|`ingest-retry.max-attempts`
+|`5`
+|Attempts for a record whose processing fails transiently, e.g. when the database or the retry topics are unavailable.
+These retries block the partition.
+
+|`ingest-retry.initial-backoff-ms` / `max-backoff-ms`
+|`1000` / `30000`
+|Exponential backoff between these attempts.
+
+|`ingest-retry.jitter-factor`
+|`0.3`
+|Random spread of each backoff (±30%).
+
+|`format`
+|`raw`
+|xref:#input-formats[Input format] of the records.
+|===
+
+New consumer groups start from the *earliest* offset.
+To skip a topic's history, set `properties.auto.offset.reset: latest` before the first start.
+
+A record is acknowledged once its webhooks are sent or scheduled for a retry, so it can take up to `delivery.http.read-timeout` to process.
+Consumers poll 10 records at a time (`max.poll.records`) to stay well within `max.poll.interval.ms`.
+
+For Amazon MSK with IAM authentication, see xref:aws.adoc#msk[Amazon MSK].
+
+[#sqs-connectors]
+=== Amazon SQS: `hooks-foundry.connectors.sqs[]`
+
+Each SQS connector consumes one queue, typically the target of an EventBridge rule or an SNS subscription.
+See xref:aws.adoc[] for the AWS side.
+
+[source,yaml]
+----
+hooks-foundry:
+  connectors:
+    sqs:
+      - name: orders-bus
+        queue-url: https://sqs.eu-west-1.amazonaws.com/123456789012/hooks-foundry-orders
+        region: eu-west-1
+        format: eventbridge
+----
+
+[cols="3,1,3"]
+|===
+|Property |Default |Description
+
+|`name`
+|_none_
+|Connector name, recorded with each delivery for xref:operations.adoc#replay[replays]. *Required.*
+
+|`queue-url`
+|_none_
+|URL of the queue. *Required.* Startup fails if the queue doesn't exist.
+
+|`region`
+|SDK default
+|AWS region. Defaults to the AWS SDK resolution (`AWS_REGION`, profile, instance metadata).
+
+|`format`
+|`raw`
+|xref:#input-formats[Input format] of the messages.
+
+|`concurrency`
+|`4`
+|Polling loops. Each one processes up to `max-messages` messages in parallel.
+
+|`max-messages`
+|`10`
+|Messages per receive, 1 to 10.
+
+|`wait-time`
+|`20s`
+|Long-polling wait, at most 20 s.
+
+|`visibility-timeout`
+|`60s`
+|Visibility of a message being processed.
+It is extended every half period until the processing ends, so slow endpoints never make a message visible to another consumer.
+
+|`dlq-queue-url`
+|_none_
+|Queue receiving a copy of the messages that can never be processed (invalid JSON, wrong envelope), which are then deleted.
+Without it, they stay in the queue until its redrive policy moves them.
+
+|`endpoint`
+|_none_
+|Endpoint override: VPC endpoint, or a local emulator.
+
+|`ssl-bundle`
+|_none_
+|Name of a Spring SSL bundle (`spring.ssl.bundle.*`) that validates the endpoint's certificate, e.g. behind a TLS-inspecting proxy.
+|===
+
+Credentials come from the AWS SDK default chain: environment variables, web identity (EKS IRSA or Pod Identity), ECS task role, instance profile, ...
+
+[#delivery]
+== Delivery: `hooks-foundry.delivery`
+
+Webhooks are delivered right where the input message is consumed, in parallel for the subscriptions of a fan-out.
+Failed deliveries are retried through the transport of their connector:
+
+* *SQS*: the message is hidden for the retry delay (visibility timeout), then received again.
+  Only the deliveries that haven't succeeded yet are attempted again.
+* *Kafka*: a record can't be delayed without blocking its partition, so each failed delivery goes to a *retry topic*, one per delay of the schedule.
+  These topics are the only ones Hooks Foundry creates.
+
+[cols="3,1,3"]
+|===
+|Property |Default |Description
+
+|`http.connect-timeout`
+|`5s`
+|Connection timeout to the webhook endpoints.
+
+|`http.read-timeout`
+|`15s`
+|Response timeout. A timeout counts as a failed attempt and is retried.
+
+|`retry.max-attempts`
+|`30`
+|Total attempts, the first one included, before the delivery is dead-lettered.
+
+|`retry.initial-interval`
+|`10s`
+|Delay before the first retry.
+
+|`retry.multiplier`
+|`2.0`
+|Factor applied to the delay after each retry.
+
+|`retry.max-interval`
+|`1h`
+|Maximum delay between two attempts. At most 12 h with SQS connectors, the SQS visibility limit.
+
+|`retry.jitter`
+|`0.3`
+|Random spread of each delay (±30%), so failed deliveries don't all retry at once.
+|===
+
+With the defaults, the delays between attempts are 10 s, 20 s, 40 s, 80 s, 160 s, 320 s, 640 s, 1280 s and 2560 s.
+After that, every retry waits 1 h, so the 30 attempts span about 21 hours.
+
+A `Retry-After` response header lengthens the next delay.
+With SQS, it is honored in full (up to 12 h).
+With Kafka, it is capped at the upper bound of that delay's jitter range, because the records of a retry topic are consumed in order.
+For example, a 10 s delay with 30% jitter can be lengthened to at most 13 s.
+Which responses are retried is described in xref:operations.adoc#delivery-outcomes[Delivery outcomes].
+
+[#delivery-kafka]
+=== Kafka retry topics: `hooks-foundry.delivery.kafka`
+
+Only used, and only required, when Kafka connectors are configured.
+The retry topics can live on the same cluster as the input topics, or on a different one.
+
+[cols="3,1,3"]
+|===
+|Property |Default |Description
+
+|`servers`
+|_none_
+|Bootstrap servers of the cluster that hosts the retry topics. *Required with Kafka connectors.*
+
+|`properties`
+|_empty_
+|Extra Kafka client settings for the producer, the consumer and the admin client.
+
+|`retry-topic-prefix`
+|`hooks-foundry.delivery-retry`
+|Retry topics are named `<prefix>-<delay ms>`: 10 topics with the default schedule.
+
+|`group-id`
+|`hooks-foundry-delivery`
+|Consumer group of the retry topics.
+
+|`concurrency`
+|`10`
+|Consumer threads of the retry topics.
+
+|`partitions`
+|`12`
+|Partitions of the retry topics *when they are created*.
+
+|`replication-factor`
+|`1`
+|Replication of the retry topics when they are created. Use `3` in production.
+|===
+
+[#rules]
+== Rules: `hooks-foundry.rules`
+
+[cols="3,2,3"]
+|===
+|Property |Default |Description
+
+|`locations`
+|image: `file:/etc/hooks-foundry/rules/*.yaml`, `+*.yml+`
+|Rule files: a list of Spring resource locations, globs allowed (`file:`, `classpath*:`).
+As an environment variable: `HOOKS_FOUNDRY_RULES_LOCATIONS`, comma-separated.
+|===
+
+See xref:rules/index.adoc#loading[Rule files].
+
+== Server, logs and management
+
+[cols="3,1,3"]
+|===
+|Property |Default |Description
+
+|`server.port`
+|`8080`
+|HTTP port of the APIs, the admin console and the actuator.
+
+|`logging.level.<package>`
+|`info`
+|Log levels, e.g. `LOGGING_LEVEL_COM_GITHUB_VANROY_HOOKSFOUNDRY=debug` to log non-matching events.
+
+|`management.endpoints.web.exposure.include`
+|`health`
+|Actuator endpoints to expose, e.g. `health,info,metrics`.
+|===

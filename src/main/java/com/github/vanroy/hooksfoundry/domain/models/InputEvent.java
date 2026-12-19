@@ -12,6 +12,11 @@ import com.jayway.jsonpath.spi.mapper.JacksonMappingProvider;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
+/**
+ * An ingested event. Deliberately on Jackson 2 ({@code com.fasterxml}), unlike the rest of the app (Jackson 3):
+ * event-ruler ({@code rulesForJSONEvent}) and json-path's {@code JacksonJsonNodeJsonProvider} only accept
+ * Jackson 2 nodes. Jackson 2 comes transitively with event-ruler.
+ */
 public class InputEvent {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();

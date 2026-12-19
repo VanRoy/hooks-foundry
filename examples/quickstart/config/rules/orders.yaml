@@ -1,0 +1,38 @@
+# One rule per YAML document; several rules in a file are separated by ---
+id: order-created
+description: New orders, reshaped into a compact webhook payload
+
+# Event Ruler pattern: which input events this rule applies to
+pattern: |-
+  {
+    "type": ["com.example.order.created"]
+  }
+
+# Event type of the webhook (what subscriptions subscribe to)
+eventType: order.created
+
+# Tenant owning the event: only this tenant's subscriptions receive it
+tenantIdPath: $.data.customerId
+
+# Webhook body. Without a transformer, the input event is sent as is.
+transformer:
+  variables:
+    order_id: $.data.orderId
+    total: $.data.total
+    items: $.data.items
+  template: |-
+    {
+      "type": <hf.event.type>,
+      "order_id": <order_id>,
+      "total": <total>,
+      "items": <items>
+    }
+---
+id: order-cancelled
+description: Cancelled orders, forwarded as received
+pattern: |-
+  {
+    "type": ["com.example.order.cancelled"]
+  }
+eventType: order.cancelled
+tenantIdPath: $.data.customerId

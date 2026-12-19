@@ -1,15 +1,15 @@
 package com.github.vanroy.hooksfoundry.adapters.messaging;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.vanroy.hooksfoundry.domain.models.Delivery;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
- * JSON wire format of the internal deliveries topic.
+ * JSON wire format of a delivery on the Kafka retry topics, and of a replayed delivery on an SQS queue.
  */
 public final class DeliveryCodec {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
     private DeliveryCodec() {
     }
@@ -17,7 +17,7 @@ public final class DeliveryCodec {
     public static String encode(Delivery delivery) {
         try {
             return MAPPER.writeValueAsString(delivery);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("Cannot serialize delivery " + delivery.eventId(), e);
         }
     }
@@ -34,7 +34,7 @@ public final class DeliveryCodec {
                 throw new IllegalArgumentException("Incomplete delivery: " + value);
             }
             return delivery;
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalArgumentException("Malformed delivery: " + e.getOriginalMessage(), e);
         }
     }

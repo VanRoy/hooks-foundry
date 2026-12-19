@@ -18,5 +18,6 @@ public record WebhookEventLogEntity(
         @Nullable String errorMessage,
         @Nullable String payload,
         @Nullable String signature,
+        @Nullable String connector,
         Instant createdAt) {
 }

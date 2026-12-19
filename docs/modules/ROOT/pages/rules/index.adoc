@@ -1,0 +1,125 @@
+= How rules work
+:description: Rules turn input events into webhooks: matching, tenant, event type and payload.
+
+A *rule* turns an event read from Kafka into a webhook.
+It answers four questions:
+
+[cols="1,2,2"]
+|===
+|Question |Rule field |Example
+
+|Does this event become a webhook?
+|`pattern`: an https://github.com/aws/event-ruler[Event Ruler] pattern
+|`{"type": ["com.example.order.created"]}`
+
+|Which tenant (customer) owns it?
+|`tenantIdPath`: a JsonPath into the event
+|`$.data.customerId`
+
+|What is its event type?
+|`eventType` (fixed) or `eventTypePath` (read from the event)
+|`order.created`
+
+|What does the webhook body look like?
+|`transformer` (optional): a JSON template
+|`{"order_id": <order_id>}`
+|===
+
+== From an event to webhooks
+
+For every message read by a connector:
+
+. The message is unwrapped according to the connector's xref:configuration.adoc#input-formats[input format], and parsed as JSON.
+  If it isn't valid JSON, the message is dead-lettered (the connector's dead-letter topic or queue).
+. Every rule whose `pattern` matches the event is selected.
+  *Several rules can match the same event*, and each produces its own webhooks.
+  If no rule matches, the event is ignored.
+. For each selected rule:
+.. The *tenant* is read with `tenantIdPath`, and the *event type* with `eventType` or `eventTypePath`.
+.. The *subscriptions* are looked up: those that belong to this tenant, are *enabled*, and list this event type in their `event_types`.
+   If there are none, nothing more happens.
+.. The *payload* is built once: the transformer's output, or the original event when the rule has no transformer.
+.. One *delivery* per subscription is posted to the subscription's URL, while the message is being consumed.
+
+If an event matches a rule but has no tenant (or no event type, when it's read from the event), it can't be processed.
+It is dead-lettered by its connector.
+
+[#loading]
+== Rule files
+
+Rules live in YAML files, *one rule per YAML document*.
+A file may hold several rules, separated by `---` lines:
+
+[source,yaml]
+----
+id: order-created
+pattern: '{"type": ["com.example.order.created"]}'
+eventType: order.created
+tenantIdPath: $.data.customerId
+---
+id: order-cancelled
+pattern: '{"type": ["com.example.order.cancelled"]}'
+eventType: order.cancelled
+tenantIdPath: $.data.customerId
+----
+
+Organize the files however you like: one per domain, one per team, or a single file.
+
+=== Where files are read from
+
+The `hooks-foundry.rules.locations` setting lists the rule files, and accepts glob patterns:
+
+[cols="2,3"]
+|===
+|Context |Default
+
+|Docker image
+|`file:/etc/hooks-foundry/rules/*.yaml`, `file:/etc/hooks-foundry/rules/*.yml`
+
+|Running the application from the sources
+|`classpath*:rules/*.yaml`, `classpath*:rules/*.yml`
+|===
+
+[source,yaml]
+.application.yaml: rules from two directories
+----
+hooks-foundry:
+  rules:
+    locations:
+      - file:/etc/hooks-foundry/rules/*.yaml
+      - file:/opt/team-billing/rules/**/*.yaml
+----
+
+The files are read in alphabetical order of their path.
+A file matched by several locations is read once.
+
+=== Validation and reloading
+
+Rules are loaded *once, at startup*, and *validated strictly*.
+The application refuses to start if any rule is invalid, and the error names the file and the document:
+
+[source,text]
+----
+Invalid rule in file:/etc/hooks-foundry/rules/orders.yaml (document 1): invalid 'pattern': "type" must be an object or an array
+----
+
+Every rule is checked for:
+
+* the required fields;
+* unknown fields, which catches typos such as `tenantIdpath`;
+* a duplicate `id` across all files;
+* valid JsonPath expressions and Event Ruler patterns.
+
+To change the rules, update the files and *restart* the application.
+On Kubernetes, a rolling restart applies the change with no downtime.
+If the new rules are invalid, the new pods never become ready, and the old pods keep serving.
+See xref:installation/kubernetes.adoc#applying-rule-changes[Applying rule changes].
+
+TIP: Validate rule changes in CI before deploying them: start the image with the new rules and check that it starts.
+For example, `docker run --rm -v "$PWD/rules:/etc/hooks-foundry/rules:ro" ...` fails fast on an invalid rule.
+
+== Next
+
+* xref:rules/reference.adoc[]: every field in detail.
+* xref:rules/patterns.adoc[]: the pattern syntax.
+* xref:rules/examples.adoc[]: complete examples.

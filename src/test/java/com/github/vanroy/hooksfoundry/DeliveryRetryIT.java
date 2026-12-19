@@ -3,6 +3,8 @@ package com.github.vanroy.hooksfoundry;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import org.apache.kafka.clients.admin.AdminClient;
+import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,6 +25,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -33,7 +36,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Delivery stage: per-delivery, non-blocking retries through the retry topics, then DLT.
+ * Kafka connectors: deliveries are attempted while the input record is consumed; failed ones are
+ * retried per delivery, without blocking, through the retry topics, then dead-lettered in the log.
  * Every test uses its own tenant so that subscriptions of other tests never match.
  */
 class DeliveryRetryIT extends AbstractIntegrationTest {
@@ -121,6 +125,35 @@ class DeliveryRetryIT extends AbstractIntegrationTest {
         awaitLog(healthy, "SUCCESS");
         assertThat(logOf(healthy).get("attempt_count")).isEqualTo(1);
         awaitLog(failing, "DEAD_LETTER");
+    }
+
+    @Test
+    void shouldRetryOnlyTheFailingSubscriptionOfAFanOut() {
+        UUID flaky = subscription("/fan-out-flaky", "enabled");
+        UUID healthy = subscription("/fan-out-healthy", "enabled");
+        wireMock.register(post("/fan-out-flaky").inScenario("fan-out").whenScenarioStateIs(Scenario.STARTED)
+                .willReturn(aResponse().withStatus(503)).willSetStateTo("recovered"));
+        wireMock.register(post("/fan-out-flaky").inScenario("fan-out").whenScenarioStateIs("recovered")
+                .willReturn(aResponse().withStatus(200)));
+        wireMock.register(post("/fan-out-healthy").willReturn(aResponse().withStatus(200)));
+
+        publishOrder();
+
+        awaitLog(flaky, "SUCCESS");
+        awaitLog(healthy, "SUCCESS");
+        assertThat(logOf(flaky).get("attempt_count")).isEqualTo(2);
+        assertThat(logOf(healthy).get("attempt_count")).isEqualTo(1);
+        assertThat(wireMock.find(postRequestedFor(urlEqualTo("/fan-out-healthy")))).hasSize(1);
+        assertThat(logOf(flaky).get("connector")).isEqualTo("main");
+    }
+
+    @Test
+    void shouldCreateOneRetryTopicPerDelay() throws Exception {
+        try (AdminClient admin = AdminClient.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092"))) {
+            Set<String> topics = admin.listTopics().names().get(30, TimeUnit.SECONDS);
+            // initial-interval 200ms, x2, max 1s: 200, 400, ... (max-attempts 3 -> 2 retry tiers)
+            assertThat(topics).contains("hooks-foundry.delivery-retry-200", "hooks-foundry.delivery-retry-400");
+        }
     }
 
     @Test

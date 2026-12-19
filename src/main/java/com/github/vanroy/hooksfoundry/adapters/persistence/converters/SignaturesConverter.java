@@ -1,13 +1,18 @@
 package com.github.vanroy.hooksfoundry.adapters.persistence.converters;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.*;
 import com.github.vanroy.hooksfoundry.domain.models.Signature;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.postgresql.util.PGobject;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.ObjectReader;
+import tools.jackson.databind.ObjectWriter;
+import tools.jackson.databind.PropertyNamingStrategies;
+import tools.jackson.databind.cfg.DateTimeFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.sql.SQLException;
 import java.util.ArrayDeque;
@@ -17,11 +22,13 @@ import java.util.Deque;
 @Component
 public class SignaturesConverter {
 
-    private final ObjectMapper objectMapper = new ObjectMapper()
-            .disable(DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
+    // Jackson 3 (java.time built in). A dedicated mapper: the stored format must not follow API settings.
+    // Expirations are written as ISO-8601 strings; numeric timestamps written by earlier versions still read.
+    private final JsonMapper objectMapper = JsonMapper.builder()
+            .disable(DateTimeFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-            .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
-            .findAndRegisterModules();
+            .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+            .build();
 
     private final TypeReference<Deque<Signature>> type = new TypeReference<>() {
     };
@@ -35,7 +42,7 @@ public class SignaturesConverter {
         }
         try {
             return reader.readValue(source.getValue());
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             log.error("Cannot deserialize signatures", e);
             return new ArrayDeque<>();
         }
@@ -48,7 +55,7 @@ public class SignaturesConverter {
             object.setType("jsonb");
             object.setValue(value);
             return object;
-        } catch (JsonProcessingException | SQLException e) {
+        } catch (JacksonException | SQLException e) {
             log.error("Cannot serialize signatures", e);
             return null;
         }

@@ -1,3 +1,5 @@
+# Default: dependencies only (used by the tests and a local ./gradlew bootRun).
+# Full stack, Hooks Foundry included:  docker compose --profile app up --build
 services:
   postgres:
     image: 'postgres:17.2'
@@ -7,6 +9,11 @@ services:
       - 'POSTGRES_USER=hooks'
     ports:
       - '5432:5432'
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'hooks', '-d', 'hooks']
+      interval: 2s
+      timeout: 3s
+      retries: 30
     labels:
       org.springframework.boot.service-connection: postgres
   kafka:
@@ -27,6 +34,12 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_NUM_PARTITIONS: 3
+    healthcheck:
+      # kafka-native has no CLI tools: the internal listener accepting connections is good enough
+      test: ['CMD', 'nc', '-z', 'kafka', '9094']
+      interval: 2s
+      timeout: 3s
+      retries: 30
     labels:
       org.springframework.boot.service-connection: kafka
 #  kafka-ui:
@@ -38,8 +51,56 @@ services:
 #      kouncil.auth.active-provider: 'inmemory'
 #    labels:
 #      org.springframework.boot.readiness-check.disable: true
+  # AWS Emulator (https://docs.aws.amazon.com/emulator/): SQS, SNS and EventBridge for the SQS connector tests.
+  # AWS publishes no image: it is built from the RPM. HTTPS only, with a certificate generated at each
+  # start; the tests trust it through build/aws-emulator/9297/truststore.p12 (Spring SSL bundle).
+  aws-emulator:
+    build: ./docker/aws-emulator
+    image: 'hooks-foundry-aws-emulator:local'
+    command: ['-b', '0.0.0.0', '-p', '9297', '--auth', 'off', '--telemetry', 'off', '--idle-timeout', '3600']
+    ports:
+      - '127.0.0.1:9297:9297'
+    mem_limit: 2g
+    # On Linux, if the tests cannot read the trust store, add: user: "<your uid>:<your gid>"
+    volumes:
+      - './build/aws-emulator:/home/emulator/.aws/emulator'
+    healthcheck:
+      test: ['CMD', 'curl', '-skf', 'https://127.0.0.1:9297/__admin/health']
+      interval: 2s
+      timeout: 3s
+      retries: 30
   wiremock:
     ports:
       - '8888:8080'
     image: 'wiremock/wiremock:3.10.0-1'
     entrypoint: ['/docker-entrypoint.sh', '--global-response-templating', '--disable-gzip', '--verbose']
+  # Hooks Foundry itself, built from the sources: only with "--profile app"
+  app:
+    profiles: ['app']
+    # JVM image: quick to rebuild locally. The production (native) image is built from Dockerfile.
+    build:
+      context: .
+      dockerfile: Dockerfile.jvm
+    image: 'hooks-foundry:local'
+    ports:
+      - '${HOOKS_FOUNDRY_PORT:-8080}:8080'
+    environment:
+      SPRING_CONFIG_ADDITIONAL_LOCATION: 'optional:file:/config/'
+      JAVA_TOOL_OPTIONS: '-XX:MaxRAMPercentage=75'
+    volumes:
+      - './docker/application.yaml:/config/application.yaml:ro'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      # The JRE image has neither curl nor wget: plain HTTP over bash's /dev/tcp
+      test: ['CMD', 'bash', '-c', 'exec 3<>/dev/tcp/localhost/8080 && printf "GET /actuator/health HTTP/1.0\r\n\r\n" >&3 && grep -q UP <&3']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 60s
+    labels:
+      # Not a dependency: Spring Boot's docker compose support (tests) must not bind to it
+      org.springframework.boot.ignore: true

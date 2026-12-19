@@ -1,11 +1,13 @@
 package com.github.vanroy.hooksfoundry.endpoints.messaging;
 
+import org.jspecify.annotations.Nullable;
+
 /**
- * The input record can never be processed (e.g. not JSON): retrying is pointless.
+ * The input message can never be processed (e.g. not JSON, wrong envelope): retrying is pointless.
  */
 public class UnprocessableInputException extends RuntimeException {
 
-    public UnprocessableInputException(String message, Throwable cause) {
+    public UnprocessableInputException(String message, @Nullable Throwable cause) {
         super(message, cause);
     }
 }

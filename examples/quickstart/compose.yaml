@@ -1,0 +1,60 @@
+# Hooks Foundry quickstart: PostgreSQL, Kafka, a sample webhook receiver and Hooks Foundry (native image).
+#   docker compose up -d
+# The image is pulled from GHCR; to run your local sources instead: docker compose up -d --build
+name: hooks-foundry-quickstart
+
+services:
+  postgres:
+    image: 'postgres:17'
+    environment:
+      POSTGRES_DB: hooks
+      POSTGRES_USER: hooks
+      POSTGRES_PASSWORD: hooks
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'hooks', '-d', 'hooks']
+      interval: 2s
+      retries: 30
+
+  kafka:
+    # The JVM image ships the Kafka CLI tools, used below to publish sample events
+    image: 'apache/kafka:3.9.0'
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9094,CONTROLLER://:9093,EXTERNAL://:9092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9094,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    ports:
+      - '9092:9092'
+    healthcheck:
+      test: ['CMD', '/opt/kafka/bin/kafka-topics.sh', '--bootstrap-server', 'kafka:9094', '--list']
+      interval: 5s
+      retries: 30
+
+  # Sample webhook endpoint: records every request (GET http://localhost:8888/__admin/requests)
+  receiver:
+    image: 'wiremock/wiremock:3.13.2'
+    ports:
+      - '8888:8080'
+
+  hooks-foundry:
+    image: '${HOOKS_FOUNDRY_IMAGE:-ghcr.io/vanroy/hooks-foundry:latest}'
+    build:
+      context: ../..
+    ports:
+      - '8080:8080'
+    volumes:
+      # application.yaml + rules/*.yaml
+      - './config:/etc/hooks-foundry:ro'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy

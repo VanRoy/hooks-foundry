@@ -1,0 +1,51 @@
+= Hooks Foundry
+:description: Turn the events already flowing through Kafka or AWS (SQS, SNS, EventBridge) into signed, retried webhooks.
+
+image::banner.png[Hooks Foundry,role=text-center]
+
+Hooks Foundry turns the events already flowing through your Kafka topics or AWS event bus (EventBridge, SNS, SQS) into webhooks for your customers.
+You describe *which* events become webhooks, *for whom*, and *what they look like* in declarative rule files.
+Your customers subscribe to event types.
+Hooks Foundry handles delivery, signatures, retries and dead-lettering.
+
+== How it works
+
+[source,text]
+----
+ your services                       Hooks Foundry                                  your customers
+ ─────────────                       ─────────────                                  ──────────────
+ Kafka topics ────┐  ┌──────────────┐   ┌──────────────────────────┐
+                  ├─►│ 1. connector │──►│ 2. rules                 │
+ EventBridge, SNS │  │ Kafka or SQS │   │   match · tenant · type  │
+  ─► SQS queue ───┘  └──────▲───────┘   │   · transform payload    │
+                            │           └────────────┬─────────────┘
+                            │                        │ one delivery per matching subscription
+                            │                        ▼
+                            │           ┌──────────────────────────┐      HTTP POST, signed
+                            │           │ 3. deliver in place      │─────────────────────────► https://customer/webhook
+                            │           └────────────┬─────────────┘
+                            │                        │ failure
+                            │   after backoff        ▼
+                            └──── 4. SQS: message hidden (visibility timeout)
+                                     Kafka: retry topics ── retries exhausted ──► dead letter (delivery log, replayable)
+
+                          PostgreSQL: subscriptions, signing keys, delivery log
+----
+
+. A *connector* reads your events: Kafka topics, or an Amazon SQS queue fed by EventBridge rules, SNS topics, S3 notifications, ...
+  Each message must be a JSON document; CloudEvents and EventBridge envelopes are understood (see xref:configuration.adoc#input-formats[input formats]).
+. *Rules* decide whether an event becomes a webhook. A rule matches the event with a pattern. It then resolves the *tenant* that owns the event and the *event type*, and optionally reshapes the payload.
+  See xref:rules/index.adoc[].
+. For each *enabled subscription* of that tenant to that event type, one *delivery* is posted to the subscription's URL while the message is being consumed,
+  with https://www.standardwebhooks.com/[Standard Webhooks] headers and signatures.
+. A failed delivery is retried with exponential backoff and jitter, without delaying the other deliveries:
+  SQS hides the message until the retry is due, Kafka uses dedicated *retry topics*.
+  Permanent failures and exhausted retries are *dead-lettered* in the delivery log, from where they can be replayed.
+
+== Where to go next
+
+* xref:getting-started.adoc[]: run the whole stack locally in five minutes.
+* xref:installation/docker.adoc[] and xref:installation/kubernetes.adoc[]: deploy the production image.
+* xref:rules/index.adoc[]: write your rules.
+* xref:aws.adoc[]: plug Hooks Foundry into EventBridge, SNS, SQS or Amazon MSK.
+* xref:configuration.adoc[]: every setting.

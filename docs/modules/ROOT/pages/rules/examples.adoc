@@ -1,0 +1,121 @@
+= Rule examples
+:description: Complete rule files for common situations.
+
+== Reshaping an event
+
+Hide your internal event structure, and expose a compact, documented payload:
+
+[source,yaml]
+.rules/orders.yaml
+----
+include::example$quickstart/config/rules/orders.yaml[]
+----
+
+For the event:
+
+[source,json]
+----
+include::example$quickstart/order-created.json[]
+----
+
+the `order-created` rule sends:
+
+[source,json]
+----
+{
+  "type": "order.created",
+  "order_id": "ORD-1001",
+  "total": 42.5,
+  "items": [{"sku": "PASTA-500", "quantity": 2}]
+}
+----
+
+The `order-cancelled` rule has no transformer, so it forwards the event unchanged.
+
+== CloudEvents, passing the type through
+
+With CloudEvents, the `type` attribute is often already a good public name.
+One rule can then forward a whole family of events:
+
+[source,yaml]
+----
+id: billing-events
+pattern: |-
+  {"type": [{"prefix": "com.example.billing."}]}
+eventTypePath: $.type
+tenantIdPath: $.data.accountId
+----
+
+Subscribers then subscribe to the full names, for example `com.example.billing.invoice.paid`.
+
+== Envelope around the original event
+
+Wrap the event in your own envelope, for example to add a version field:
+
+[source,yaml]
+----
+id: shipment-updated
+pattern: '{"type": ["com.example.shipment.updated"]}'
+eventType: shipment.updated
+tenantIdPath: $.data.merchant.id
+transformer:
+  template: |-
+    {
+      "version": 1,
+      "type": <hf.event.type>,
+      "event": <hf.event>
+    }
+----
+
+== Tenant in a nested or oddly named field
+
+[source,yaml]
+----
+id: legacy-orders
+pattern: '{"header": {"kind": ["ORDER"]}}'
+eventType: order.created
+tenantIdPath: $['header']['tenant-id']
+----
+
+== Several webhooks from one event
+
+Rules are independent.
+When an event matches two rules, each rule produces its own webhooks.
+In the example below, a large order is sent both as `order.created` and as `order.large`:
+
+[source,yaml]
+----
+id: order-created
+pattern: '{"type": ["com.example.order.created"]}'
+eventType: order.created
+tenantIdPath: $.data.customerId
+---
+id: order-large
+pattern: |-
+  {
+    "type": ["com.example.order.created"],
+    "data": {"total": [{"numeric": [">=", 1000]}]}
+  }
+eventType: order.large
+tenantIdPath: $.data.customerId
+transformer:
+  variables:
+    order_id: $.data.orderId
+    total: $.data.total
+  template: '{"order_id": <order_id>, "total": <total>}'
+----
+
+== Filtering out test traffic
+
+[source,yaml]
+----
+id: production-payments
+pattern: |-
+  {
+    "type": ["com.example.payment.succeeded"],
+    "source": [{"anything-but": {"prefix": "/sandbox"}}],
+    "data": {"livemode": [true]}
+  }
+eventType: payment.succeeded
+tenantIdPath: $.data.accountId
+----

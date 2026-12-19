@@ -1,0 +1,161 @@
+= Kubernetes
+:description: Deploy Hooks Foundry on Kubernetes with ConfigMaps, Secrets and probes.
+
+The manifests below are a starting point for deploying Hooks Foundry on Kubernetes:
+
+* The settings and rules live in ConfigMaps, so they can be managed with GitOps tools such as Argo CD or Flux.
+* The credentials live in a Secret.
+* Several replicas share the work through Kafka consumer groups.
+
+== Configuration
+
+[source,yaml]
+----
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hooks-foundry-config
+data:
+  application.yaml: |
+    spring:
+      datasource:
+        url: jdbc:postgresql://postgres:5432/hooks
+        username: hooks
+    hooks-foundry:
+      connectors:
+        kafka:
+          - name: main
+            servers: kafka-bootstrap:9092
+            topics: [orders, shipments]
+            concurrency: 6
+      delivery:
+        kafka:
+          servers: kafka-bootstrap:9092
+          partitions: 12
+          replication-factor: 3
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hooks-foundry-rules
+data:
+  orders.yaml: |
+    id: order-created
+    pattern: '{"type": ["com.example.order.created"]}'
+    eventType: order.created
+    tenantIdPath: $.data.customerId
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: hooks-foundry
+stringData:
+  SPRING_DATASOURCE_PASSWORD: change-me
+----
+
+Build the rules ConfigMap from a directory under version control:
+
+[source,shell]
+----
+kubectl create configmap hooks-foundry-rules --from-file=rules/ --dry-run=client -o yaml | kubectl apply -f -
+----
+
+== Deployment
+
+[source,yaml,subs=attributes+]
+----
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hooks-foundry
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: hooks-foundry
+  template:
+    metadata:
+      labels:
+        app: hooks-foundry
+      annotations:
+        # Restart the pods when the rules or the settings change (see below)
+        checksum/config: "<hash of the ConfigMaps>"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: hooks-foundry
+          image: {image}:1.0.0
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - secretRef:
+                name: hooks-foundry
+          volumeMounts:
+            - name: config
+              mountPath: /etc/hooks-foundry/application.yaml
+              subPath: application.yaml
+            - name: rules
+              mountPath: /etc/hooks-foundry/rules
+            # Embedded web server work directory (the root filesystem is read-only)
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: config
+          configMap:
+            name: hooks-foundry-config
+        - name: rules
+          configMap:
+            name: hooks-foundry-rules
+        - name: tmp
+          emptyDir: {}
+----
+
+== Applying rule changes
+
+Rules are read and validated once, at startup.
+To apply a change, update the ConfigMap and restart the pods:
+
+[source,shell]
+----
+kubectl rollout restart deployment/hooks-foundry
+----
+
+A *checksum annotation* automates the restart: when the hash of the ConfigMaps changes, the pod template changes, and Kubernetes rolls the pods.
+Helm (`sha256sum` of the rendered ConfigMap), Kustomize (`configMapGenerator` name suffixes) and most GitOps tools support this pattern.
+
+Rolling restarts are safe:
+
+* If a rule is invalid, the new pod fails at startup and never becomes ready.
+  The old pods keep running with the previous rules.
+* The event ids don't depend on the instance, so a redelivery after a restart has the same `webhook-id`, and receivers can deduplicate it.
+
+== Scaling
+
+* Each connector, and the delivery consumer, belongs to a Kafka consumer group that all replicas share.
+  Partitions are balanced among the replicas.
+* The parallelism of a stage is limited by its number of partitions: `replicas × concurrency` consumers beyond the partition count stay idle.
+  Size `hooks-foundry.delivery.partitions` for the delivery throughput you need.
+  It applies when the topics are created.

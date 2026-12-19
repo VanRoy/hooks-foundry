@@ -50,15 +50,15 @@ import static org.assertj.db.api.Assertions.assertThat;
         "hooks-foundry.connectors.kafka[0].concurrency=10",
         "hooks-foundry.connectors.kafka[0].servers=localhost:9092",
         "hooks-foundry.connectors.kafka[0].topic-pattern=orders",
-        "hooks-foundry.connectors.kafka[0].event-type=cloudevents",
+        "hooks-foundry.connectors.kafka[0].format=raw",
         // Tests delete and recreate the "orders" topic: refresh metadata quickly so the
         // pattern subscription picks up the new topic (the Kafka default is 5 minutes)
         "hooks-foundry.connectors.kafka[0].properties[metadata.max.age.ms]=1000",
         "hooks-foundry.connectors.kafka[0].ingest-retry.max-attempts=2",
         "hooks-foundry.connectors.kafka[0].ingest-retry.initial-backoff-ms=100",
         "hooks-foundry.connectors.kafka[0].ingest-retry.max-backoff-ms=200",
-        "hooks-foundry.delivery.servers=localhost:9092",
-        "hooks-foundry.delivery.partitions=3",
+        "hooks-foundry.delivery.kafka.servers=localhost:9092",
+        "hooks-foundry.delivery.kafka.partitions=3",
         "hooks-foundry.delivery.retry.max-attempts=" + AbstractIntegrationTest.DELIVERY_MAX_ATTEMPTS,
         "hooks-foundry.delivery.retry.initial-interval=200ms",
         "hooks-foundry.delivery.retry.multiplier=2.0",

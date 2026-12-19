@@ -1,0 +1,22 @@
+# Hooks Foundry configuration, read from /etc/hooks-foundry/application.yaml.
+# Every property can also be set as an environment variable (e.g. SPRING_DATASOURCE_PASSWORD).
+spring:
+  datasource:
+    url: jdbc:postgresql://postgres:5432/hooks
+    username: hooks
+    password: hooks
+
+hooks-foundry:
+  # Input: the Kafka topics carrying your business events
+  connectors:
+    kafka:
+      - name: main
+        servers: kafka:9094
+        topics: [orders]
+        concurrency: 3
+  # Webhooks are delivered as events are consumed; failed ones are retried through Kafka retry topics
+  delivery:
+    kafka:
+      servers: kafka:9094
+      partitions: 3
+      replication-factor: 1

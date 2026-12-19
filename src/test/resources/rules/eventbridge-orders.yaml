@@ -1,0 +1,22 @@
+id: eventbridge-order-created
+description: Orders created, received as Amazon EventBridge events (SQS connector tests)
+pattern: |-
+  {
+    "source": ["com.example.orders"],
+    "detail-type": ["order.created"]
+  }
+
+eventTypePath: "$.detail-type"
+
+tenantIdPath: "$.detail.clientId"
+
+transformer:
+  variables:
+    order_id: "$.detail.orderId"
+    pn: "$.detail.productName"
+  template: |-
+    {
+      "order_id": <order_id>,
+      "completed": true,
+      "product_name": <pn>
+    }

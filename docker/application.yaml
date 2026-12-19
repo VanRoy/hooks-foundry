@@ -1,0 +1,24 @@
+# Overrides for Hooks Foundry running inside compose (profile "app"): services are reached
+# by their compose names, Kafka through its internal listener. Loaded on top of the
+# packaged application.yaml (spring.config.additional-location).
+spring:
+  datasource:
+    url: jdbc:postgresql://postgres:5432/hooks
+    username: hooks
+    password: hooks
+
+hooks-foundry:
+  connectors:
+    # A list replaces the packaged one as a whole: redeclare the full connector entry
+    kafka:
+      - name: 'main'
+        concurrency: 10
+        servers: 'kafka:9094'
+        topic-pattern: 'orders'
+        format: 'raw'
+        properties:
+          # Pattern subscription: notice topics created after startup within seconds (Kafka default: 5 min)
+          '[metadata.max.age.ms]': '10000'
+  delivery:
+    kafka:
+      servers: 'kafka:9094'

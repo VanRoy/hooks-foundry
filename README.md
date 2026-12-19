@@ -5,96 +5,73 @@
 </p>
 
 <p align="center">
-  <a href="#overview">Overview</a> •
-  <a href="#install">Install</a> •
+  <img src="docs/modules/ROOT/images/banner.png" alt="Hooks Foundry">
+</p>
+
+<p align="center">
+  Turn the events already flowing through Kafka into signed, retried webhooks for your customers.
+</p>
+
+<p align="center">
+  <a href="https://vanroy.github.io/hooks-foundry/">Documentation</a> •
   <a href="#quickstart">Quickstart</a> •
-  <a href="#setup">Setup</a> •
-  <a href="#usage">Usage</a> •
+  <a href="#install">Install</a> •
+  <a href="#development">Development</a> •
   <a href="#releases">Releases</a> •
   <a href="#contributing">Contributing</a>
 </p>
 
 ---
 
-# Overview
+## Overview
 
-## Install
-
-### npm
-```bash
-npm install hooks-foundry
-```
-
-### Docker
-```bash
-docker pull vanroy/hooks-foundry:latest
-```
-
-### Kubernetes
-```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: hooks-foundry
-spec:
-  replicas: 3
-  template:
-    spec:
-      containers:
-      - name: hooks-foundry
-        image: vanroy/hooks-foundry:latest
-```
+- **Kafka or AWS in**: connectors consume your Kafka topics (Amazon MSK included) or Amazon SQS queues fed by
+  EventBridge, SNS, S3 or Pipes, with no Kafka needed (any JSON; CloudEvents, EventBridge and SNS envelopes understood).
+- **Declarative rules**: YAML files decide which events become webhooks, the tenant that owns them,
+  the event type, and the payload (JSON templates). See [the rules guide](https://vanroy.github.io/hooks-foundry/hooks-foundry/rules/index.html).
+- **Subscriptions** per tenant and event type, with [Standard Webhooks](https://www.standardwebhooks.com/) signatures:
+  symmetric (`whsec_`, `v1`) or asymmetric (Ed25519 `whpk_`, `v2a`).
+- **Reliable delivery**: webhooks sent as events are consumed; non-blocking retries (exponential backoff, jitter,
+  `Retry-After`) through SQS visibility timeouts or Kafka retry topics; delivery log, dead letters and replay, admin console.
 
 ## Quickstart
 
-### Create webhook example project
 ```bash
-mkdir my-webhook-project && cd my-webhook-project
+cd examples/quickstart
+docker compose up -d
 ```
 
-### Sample payload
-```json
-{
-  "event": "order.created",
-  "data": { "orderId": "123" }
-}
-```
+Then follow the [getting started guide](https://vanroy.github.io/hooks-foundry/hooks-foundry/getting-started.html)
+to subscribe to an event type and deliver a first webhook.
 
-### Testing instructions
-1. Start the application
-2. Send a test event via `curl`
-3. Verify delivery in webhook logs
+## Install
 
-## Setup
+The production image is a GraalVM native executable on a distroless base (`linux/amd64`, `linux/arm64`):
 
-### Configure environment variables
-```env
-HOOKS_PORT=8080
-HOOKS_DATABASE_URL=jdbc:postgresql://localhost:5432/hooks
-```
-
-### Initialize configuration files
 ```bash
-./hooks-foundry init
+docker run -d -p 8080:8080 \
+  -v "$PWD/config:/etc/hooks-foundry:ro" \
+  ghcr.io/vanroy/hooks-foundry:latest
 ```
 
-## Usage
+`config/application.yaml` holds the settings (PostgreSQL, Kafka connectors, delivery), `config/rules/*.yaml` the rules.
+See [Docker](https://vanroy.github.io/hooks-foundry/hooks-foundry/installation/docker.html),
+[Kubernetes](https://vanroy.github.io/hooks-foundry/hooks-foundry/installation/kubernetes.html) and the
+[configuration reference](https://vanroy.github.io/hooks-foundry/hooks-foundry/configuration.html).
 
-### Webhook creation workflow
-1. Define webhook endpoint
-2. Set event triggers
-3. Configure retry policy
+## Development
 
-### Event handling patterns
-- Partition-level parallelism: each Kafka connector runs `concurrency` consumers.
-- One delivery per event and subscription, published to an internal `hooks-foundry.deliveries` topic.
-- Non-blocking delivery retries on Kafka retry topics: exponential backoff (10s doubling up to 1h by default)
-  with per-message jitter, honoring `Retry-After`. A failing endpoint never delays other subscriptions.
-  Delivery order per subscription is not guaranteed once a delivery is retried.
-- Permanent failures (most 4xx, redirects) and exhausted retries go to the `hooks-foundry.deliveries-dlt`
-  dead-letter topic; dead-lettered deliveries can be replayed through the API.
-- Input that cannot be processed (not JSON, rule evaluation error) goes to `hooks-foundry.ingest-dlq`.
-- Standard Webhooks signatures: symmetric (`whsec_` secret, `v1`) or asymmetric (Ed25519 `whpk_` public key, `v2a`).
+Requirements: Java 25, Docker.
+
+```bash
+./gradlew build                          # compile (NullAway), unit + integration tests (Docker Compose)
+./gradlew bootRun                        # run against the services of compose.yaml (started automatically)
+docker compose --profile app up --build  # the whole stack, Hooks Foundry on the JVM (Dockerfile.jvm)
+docker build -t hooks-foundry .          # the production native image (several minutes, ~6 GB of memory)
+npm ci && npm run docs                   # documentation site (Antora) in build/site
+```
+
+`bootRun` uses the quickstart rules (`examples/quickstart/config/rules`); set `HOOKS_FOUNDRY_RULES_LOCATIONS` to use others.
 
 ## Releases
 
@@ -104,12 +81,20 @@ No version has been released yet.
 
 #### Unreleased
 - Kafka connectors with partition-level consumer concurrency.
-- Webhook delivery through an internal deliveries topic, with non-blocking retry topics
-  (exponential backoff, per-message jitter, `Retry-After`) and a dead-letter topic.
+- Amazon SQS connectors (AWS SDK v2) with input formats `raw`, `sns`, `eventbridge` and `cloudevents`:
+  no Kafka needed. Retries hide the message (visibility timeout, extended while processing); redrive policy as safety net.
+- Webhooks delivered while the input message is consumed, in parallel for a fan-out; on a retry, only the
+  deliveries not yet finished are attempted again. Kafka connectors retry failed deliveries through retry topics
+  (exponential backoff, per-message jitter, `Retry-After`); there is no deliveries topic nor dead-letter topic anymore.
+- Amazon MSK IAM authentication (`aws-msk-iam-auth`).
 - Delivery log: one row per event and subscription, with attempt count, status, last HTTP status and error.
 - Replay of failed or dead-lettered deliveries.
 - Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`) with symmetric
   (`whsec_`, `v1`) and asymmetric (Ed25519 `whsk_`/`whpk_`, `v2a`) signing keys.
+- Rule files loaded from configurable locations (`hooks-foundry.rules.locations`, globs, several rules per file),
+  validated at startup. Rules now require a unique `id`, from which event ids are derived.
+- Template placeholders render JSON values; `<hf.event.type>` and `<hf.event>` predefined variables.
+- Native Docker image (GraalVM, distroless, amd64/arm64) and Antora documentation.
 
 ### GitHub releases
 [View releases on GitHub](https://github.com/vanroy/hooks-foundry/releases)

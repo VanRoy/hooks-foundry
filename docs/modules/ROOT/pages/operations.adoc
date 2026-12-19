@@ -1,0 +1,116 @@
+= Operations
+:description: Kafka topics, delivery outcomes, dead letters, replay, monitoring and upgrades.
+
+[#kafka-topics]
+== Kafka topics
+
+Only with Kafka connectors.
+
+[cols="2,3"]
+|===
+|Topic |Role
+
+|Your input topics
+|Read by the connectors. Hooks Foundry never writes to them.
+
+|`hooks-foundry.delivery-retry-<delay ms>`
+|Deliveries waiting for a retry, one topic per retry delay, e.g. `-retry-10000` or `-retry-3600000`.
+The key is the subscription id.
+
+|`hooks-foundry.ingest-dlq`
+|Input records that couldn't be processed (one topic per connector, `dlq-topic`).
+|===
+
+Hooks Foundry creates the retry topics at startup, with `hooks-foundry.delivery.kafka.partitions` and `replication-factor`.
+If its Kafka user isn't allowed to create topics, create them beforehand with the same names.
+
+Plan the retention of the retry topics to cover their delay: the defaults (7 days) leave plenty of margin.
+
+There is no dead-letter topic for deliveries: a dead-lettered delivery keeps its payload in the delivery log, from where it is xref:#replay[replayed].
+
+[#delivery-outcomes]
+== Delivery outcomes
+
+[cols="2,1,3"]
+|===
+|Endpoint response |Outcome |Next
+
+|`2xx`
+|`SUCCESS`
+|Done.
+
+|`5xx`, `408`, `425`, `429`, timeout, connection error
+|`RETRYING`
+|Retried with backoff (see xref:configuration.adoc#delivery[retry settings]), honoring `Retry-After`.
+Dead-lettered once the attempts are exhausted.
+With a fan-out, only the failing subscriptions are attempted again.
+
+|Other `4xx`, `3xx` (redirects are not followed), invalid URL
+|`FAILED`
+|Dead-lettered immediately, with no retry.
+
+|Subscription disabled or deleted in the meantime
+|`DISCARDED`
+|Dropped.
+|===
+
+Retries never block other deliveries.
+As a consequence, *the order of the webhooks* of a subscription is *not guaranteed* once one of them is retried.
+Subscribers should use the event data, for example timestamps or versions, rather than the arrival order.
+
+[#replay]
+== Delivery log and replay
+
+Each delivery has one row in the delivery log, with its status, attempt count, last HTTP status and last error.
+
+[source,shell]
+----
+# All deliveries of a subscription
+curl localhost:8080/api/webhook-events/subscription/<subscription-id>
+
+# Only the failed ones (PENDING, SUCCESS, RETRYING, FAILED, DEAD_LETTER, DISCARDED)
+curl 'localhost:8080/api/webhook-events/status/<subscription-id>?status=DEAD_LETTER'
+
+# Send a delivery again (id = the "id" of the log row)
+curl -X POST localhost:8080/api/webhook-events/replay/<subscription-id>/<id>
+----
+
+A replay re-queues the delivery with its original `webhook-id` and payload, on the transport of the connector it came from:
+the connector's own SQS queue, or the first Kafka retry topic.
+It then gets a fresh retry budget.
+It answers `202` once queued, `404` for an unknown delivery, and `409` for a delivery that already succeeded, can't be rebuilt, or whose connector is no longer configured.
+The admin console (`/ui/deliveries`) offers the same views and replay button.
+
+== Ingest dead letters
+
+Kafka records land in `hooks-foundry.ingest-dlq` when:
+
+* the value isn't valid JSON;
+* a rule matched but its tenant or event type path is missing from the event;
+* processing kept failing after `ingest-retry.max-attempts`, e.g. because the database was down.
+
+The records are copied unchanged, with Spring Kafka's `kafka_dlt-*` headers, which describe the original topic, partition, offset and exception.
+To reprocess them once the cause is fixed, publish them back to their original topic.
+
+SQS messages that can never be processed (invalid JSON, wrong envelope) are copied to the connector's `dlq-queue-url` with an `hf-error` attribute, then deleted.
+Without `dlq-queue-url`, and for messages failing for unexpected reasons, the queue's redrive policy moves them once they have been received `maxReceiveCount` times.
+
+== Monitoring
+
+* Health: `/actuator/health`, plus `/liveness` and `/readiness` for orchestrators.
+* Logs: standard output, one line per event fanned out into deliveries.
+  Set `LOGGING_LEVEL_COM_GITHUB_VANROY_HOOKSFOUNDRY=debug` to see the events that matched no rule.
+* Kafka *consumer lag* is the main signal:
+** a growing lag on `hooks-foundry-<connector>` means ingestion is falling behind;
+** a lag on `hooks-foundry-delivery` that keeps growing, i.e. retry records piling up, means some endpoints are failing.
+* SQS: `ApproximateAgeOfOldestMessage` shows ingestion falling behind, and `ApproximateNumberOfMessagesNotVisible` includes the messages waiting for a retry.
+  Messages in the redrive dead-letter queue need attention.
+* Watch the `DEAD_LETTER` and `FAILED` counts in the delivery log.
+
+== Upgrades
+
+* The database schema is migrated automatically at startup.
+  During a rolling upgrade, old and new versions briefly run side by side.
+  Read the release notes before skipping versions.
+* Rule ids and the event id derivation are stable across versions, so reprocessing after an upgrade doesn't produce new `webhook-id` values.
+* Back up PostgreSQL before upgrading: it holds the subscriptions and their signing keys, which can't be rebuilt.

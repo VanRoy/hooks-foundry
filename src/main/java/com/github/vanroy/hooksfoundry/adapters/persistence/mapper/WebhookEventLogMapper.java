@@ -20,6 +20,7 @@ public class WebhookEventLogMapper {
                 .errorMessage(entity.errorMessage())
                 .payload(entity.payload())
                 .signature(entity.signature())
+                .connector(entity.connector())
                 .createdAt(entity.createdAt())
                 .build();
     }

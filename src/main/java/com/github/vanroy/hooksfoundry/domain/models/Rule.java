@@ -1,20 +1,32 @@
 package com.github.vanroy.hooksfoundry.domain.models;
 
 import com.jayway.jsonpath.JsonPath;
+import com.jayway.jsonpath.PathNotFoundException;
 import lombok.Builder;
-import lombok.SneakyThrows;
 import lombok.Value;
 import org.jspecify.annotations.Nullable;
 import org.springframework.util.StringUtils;
 
-import java.util.*;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 @Value
 public class Rule {
 
+    /** Derived from {@link #key}: stable across restarts and file moves, event ids are derived from it. */
     UUID id;
+
+    /** Unique, human-readable rule identifier (the {@code id} field of a rule file). */
+    String key;
+
+    @Nullable
+    String description;
 
     String pattern;
 
@@ -28,17 +40,38 @@ public class Rule {
     @Nullable
     Transformer transformer;
 
+    /**
+     * @throws IllegalArgumentException when the rule is incomplete or one of its JsonPath expressions is invalid
+     */
     @Builder
-    public Rule(UUID id, String pattern, @Nullable String eventType, @Nullable String eventTypePath, String tenantIdPath, @Nullable Transformer transformer) {
-        this.id = id;
+    public Rule(String key, @Nullable String description, String pattern, @Nullable String eventType,
+                @Nullable String eventTypePath, String tenantIdPath, @Nullable Transformer transformer) {
+        if (!StringUtils.hasText(key)) {
+            throw new IllegalArgumentException("'id' is required");
+        }
+        if (!StringUtils.hasText(pattern)) {
+            throw new IllegalArgumentException("'pattern' is required");
+        }
+        if (!StringUtils.hasText(tenantIdPath)) {
+            throw new IllegalArgumentException("'tenantIdPath' is required");
+        }
+        if (!StringUtils.hasText(eventType) && !StringUtils.hasText(eventTypePath)) {
+            throw new IllegalArgumentException("one of 'eventType' or 'eventTypePath' is required");
+        }
+        this.id = UUID.nameUUIDFromBytes(("rule:" + key).getBytes(StandardCharsets.UTF_8));
+        this.key = key;
+        this.description = description;
         this.pattern = pattern;
-        this.eventType = eventType;
-        this.eventTypePath = eventTypePath == null ? null : JsonPath.compile(eventTypePath);
-        this.tenantIdPath = JsonPath.compile(tenantIdPath);
+        this.eventType = StringUtils.hasText(eventType) ? eventType : null;
+        this.eventTypePath = this.eventType != null || eventTypePath == null ? null : compile("eventTypePath", eventTypePath);
+        this.tenantIdPath = compile("tenantIdPath", tenantIdPath);
         this.transformer = transformer;
     }
 
-    public String transformPayload(Map<String, Object> predefinedVariables, InputEvent inputEvent) {
+    /**
+     * @param predefinedVariables variables already rendered as JSON values (e.g. {@code hf.event.type})
+     */
+    public String transformPayload(Map<String, String> predefinedVariables, InputEvent inputEvent) {
         if (this.transformer == null) {
             return inputEvent.asString();
         }
@@ -50,73 +83,81 @@ public class Rule {
     }
 
     public String eventTypeOf(InputEvent event) {
-        if (StringUtils.hasText(this.eventType)) {
+        if (this.eventType != null) {
             return this.eventType;
         }
         if (this.eventTypePath == null) {
-            throw new IllegalArgumentException("eventTypePath is required when no evenType is configured");
+            throw new IllegalStateException("eventTypePath is required when no eventType is configured");
         }
         return event.readPath(this.eventTypePath, String.class);
     }
 
+    private static JsonPath compile(String field, String path) {
+        try {
+            return JsonPath.compile(path);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("invalid JsonPath in '" + field + "' (" + path + "): " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Renders a JSON template: every {@code <name>} placeholder is replaced by the JSON value of the variable
+     * (strings come quoted, objects and arrays as JSON). Unknown variables and paths missing from the event
+     * render as {@code null}.
+     */
     public static class Transformer {
 
-        private static final Pattern VAR_EXP = Pattern.compile("(<[\\w_-]*>)", Pattern.MULTILINE);
+        private static final Pattern VAR_EXP = Pattern.compile("<([\\w.-]+)>");
 
-        Map<String, JsonPath> variables;
-        String template;
-        Collection<String> templateVariables = new ArrayList<>();
+        private final Map<String, JsonPath> variables;
+        private final String template;
 
+        /**
+         * @throws IllegalArgumentException when the template is missing or a variable path is invalid
+         */
         @Builder
-        private Transformer(Map<String, String> variables, String template) {
+        private Transformer(@Nullable Map<String, String> variables, String template) {
+            if (!StringUtils.hasText(template)) {
+                throw new IllegalArgumentException("'transformer.template' is required");
+            }
             this.variables = compileVariables(variables);
             this.template = template;
-            this.parseTemplate();
         }
 
-        public String transform(Map<String, Object> predefinedVariables, InputEvent inputEvent) {
-            var resolvedVariables = this.prepareVariables(inputEvent);
-            resolvedVariables.putAll(predefinedVariables);
-            return this.processTemplate(resolvedVariables);
-        }
+        public String transform(Map<String, String> predefinedVariables, InputEvent inputEvent) {
+            Map<String, String> resolved = new HashMap<>(this.resolveVariables(inputEvent));
+            resolved.putAll(predefinedVariables);
 
-        private void parseTemplate() {
-            var matcher = VAR_EXP.matcher(this.template);
+            Matcher matcher = VAR_EXP.matcher(this.template);
+            StringBuilder result = new StringBuilder();
             while (matcher.find()) {
-                this.templateVariables.add(matcher.group(0));
+                String value = resolved.getOrDefault(matcher.group(1), "null");
+                matcher.appendReplacement(result, Matcher.quoteReplacement(value));
             }
+            matcher.appendTail(result);
+            return result.toString();
         }
 
-        private Map<String, JsonPath> compileVariables(Map<String, String> variables) {
+        private static Map<String, JsonPath> compileVariables(@Nullable Map<String, String> variables) {
             if (variables == null) {
                 return Collections.emptyMap();
             }
-            return variables.entrySet().stream().collect(Collectors.toMap(
-                    Map.Entry::getKey,
-                    e -> JsonPath.compile(e.getValue())
-            ));
+            Map<String, JsonPath> compiled = new LinkedHashMap<>();
+            variables.forEach((name, path) -> compiled.put(name, compile("transformer.variables." + name, path)));
+            return compiled;
         }
 
-        @SneakyThrows
-        private Map<String, Object> prepareVariables(InputEvent inputEvent) {
-            if (this.variables == null || this.variables.isEmpty()) {
-                return new HashMap<>();
-            }
-
-            return this.variables.entrySet().stream().collect(Collectors.toMap(
-                    Map.Entry::getKey,
-                    e -> inputEvent.readPath(e.getValue())
-            ));
-        }
-
-        private String processTemplate(Map<String, Object> variables) {
-            String result = this.template;
-
-            for (String templateVariable : templateVariables) {
-                result = result.replaceAll(templateVariable, variables.getOrDefault(templateVariable.substring(1, templateVariable.length() - 1), "null").toString());
-            }
-
-            return result;
+        private Map<String, String> resolveVariables(InputEvent inputEvent) {
+            Map<String, String> values = new HashMap<>();
+            this.variables.forEach((name, path) -> {
+                try {
+                    Object value = inputEvent.readPath(path);
+                    values.put(name, value == null ? "null" : value.toString());
+                } catch (PathNotFoundException e) {
+                    values.put(name, "null");
+                }
+            });
+            return values;
         }
     }
 }
