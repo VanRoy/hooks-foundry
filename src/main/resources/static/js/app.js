@@ -31,10 +31,15 @@
   });
 
   // One-time secrets are rendered in <dialog data-open>: open it as a modal once on screen
-  const openDialogs = (scope) => scope.querySelectorAll('dialog[data-open]').forEach((d) => {
-    if (!d.open) d.showModal();
-    d.removeAttribute('data-open');
-  });
+  const openDialogs = (scope) => {
+    const dialogs = [...scope.querySelectorAll('dialog[data-open]')];
+    if (scope.matches?.('dialog[data-open]')) dialogs.push(scope);
+    dialogs.forEach((d) => {
+      if (!d.open) d.showModal();
+      d.removeAttribute('data-open');
+    });
+  };
   document.addEventListener('DOMContentLoaded', () => openDialogs(document));
-  document.addEventListener('htmx:load', (e) => openDialogs(e.detail.elt));
+  // htmx 4: fired on each swapped-in top-level element (the dialog itself when it is a direct child of <body>)
+  document.addEventListener('htmx:after:process', (e) => { if (e.target.querySelectorAll) openDialogs(e.target); });
 })();

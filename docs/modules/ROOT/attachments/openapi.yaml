@@ -1,0 +1,534 @@
+openapi: 3.1.0
+info:
+  description: |-
+    Manage webhook subscriptions and their deliveries. Every resource belongs to a tenant: resources of another tenant answer 404.
+
+    The API has no authentication: expose it only to trusted clients, behind a network boundary or an authenticating proxy.
+  license:
+    name: MIT
+    url: https://github.com/vanroy/hooks-foundry/blob/main/LICENSE.md
+  title: Hooks Foundry API
+  version: "1"
+servers:
+- description: Local instance
+  url: http://localhost:8080
+paths:
+  /tenants/{tenantId}/subscriptions:
+    get:
+      operationId: list
+      parameters:
+      - in: path
+        name: tenantId
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          enum:
+          - enabled
+          - paused
+          - disabled
+      - in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 0
+      - in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 20
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/PageResponseBodySubscriptionResponseBody"
+          description: OK
+      tags:
+      - subscription-controller
+    post:
+      operationId: create
+      parameters:
+      - in: path
+        name: tenantId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSubscriptionRequestBody"
+        required: true
+      responses:
+        "201":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/SigningKeyResponseBody"
+          description: Created
+      tags:
+      - subscription-controller
+  /tenants/{tenantId}/subscriptions/{id}:
+    delete:
+      operationId: delete
+      parameters:
+      - in: path
+        name: tenantId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      tags:
+      - subscription-controller
+    get:
+      operationId: get
+      parameters:
+      - in: path
+        name: tenantId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/SubscriptionResponseBody"
+          description: OK
+      tags:
+      - subscription-controller
+    put:
+      operationId: update
+      parameters:
+      - in: path
+        name: tenantId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSubscriptionRequestBody"
+        required: true
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/SubscriptionResponseBody"
+          description: OK
+      tags:
+      - subscription-controller
+  /tenants/{tenantId}/subscriptions/{id}/rotate-key:
+    post:
+      operationId: rotateKey
+      parameters:
+      - in: path
+        name: tenantId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/SigningKeyResponseBody"
+          description: OK
+      tags:
+      - subscription-controller
+  /tenants/{tenantId}/subscriptions/{id}/status:
+    put:
+      operationId: changeStatus
+      parameters:
+      - in: path
+        name: tenantId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeStatusRequestBody"
+        required: true
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/SubscriptionResponseBody"
+          description: OK
+      tags:
+      - subscription-controller
+  /tenants/{tenantId}/subscriptions/{id}/test:
+    post:
+      operationId: sendTest
+      parameters:
+      - in: path
+        name: tenantId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/TestWebhookResponseBody"
+          description: OK
+      tags:
+      - subscription-controller
+  /tenants/{tenantId}/subscriptions/{subscriptionId}/deliveries:
+    get:
+      operationId: list_1
+      parameters:
+      - in: path
+        name: tenantId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: subscriptionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: status
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - PENDING
+            - SUCCESS
+            - RETRYING
+            - FAILED
+            - DEAD_LETTER
+            - DISCARDED
+          uniqueItems: true
+      - in: query
+        name: event_type
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 0
+      - in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 20
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/PageResponseBodyDeliveryResponseBody"
+          description: OK
+      tags:
+      - delivery-controller
+  /tenants/{tenantId}/subscriptions/{subscriptionId}/deliveries/{deliveryId}:
+    get:
+      operationId: get_1
+      parameters:
+      - in: path
+        name: tenantId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: subscriptionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: deliveryId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/DeliveryResponseBody"
+          description: OK
+      tags:
+      - delivery-controller
+  /tenants/{tenantId}/subscriptions/{subscriptionId}/deliveries/{deliveryId}/replay:
+    post:
+      operationId: replay
+      parameters:
+      - in: path
+        name: tenantId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: subscriptionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: deliveryId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ReplayResponseBody"
+          description: OK
+      tags:
+      - delivery-controller
+components:
+  schemas:
+    ChangeStatusRequestBody:
+      properties:
+        status:
+          type: string
+          enum:
+          - enabled
+          - paused
+          - disabled
+      required:
+      - status
+    CreateSubscriptionRequestBody:
+      properties:
+        event_types:
+          type: array
+          items:
+            type: string
+          uniqueItems: true
+        name:
+          type: string
+          maxLength: 255
+          minLength: 0
+        secret:
+          type: string
+          pattern: "^whsec_[A-Za-z0-9+/]+={0,2}$"
+        signature_type:
+          type: string
+          enum:
+          - symmetric
+          - asymmetric
+        url:
+          type: string
+          maxLength: 2048
+          minLength: 0
+      required:
+      - name
+      - url
+    DeliveryResponseBody:
+      properties:
+        attempt_count:
+          type: integer
+          format: int32
+        created_at:
+          type: string
+          format: date-time
+        destination:
+          type: string
+        error_message:
+          type: string
+        event_id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+        id:
+          type: string
+          format: uuid
+        last_attempt_at:
+          type: string
+          format: date-time
+        last_http_status:
+          type: integer
+          format: int32
+        payload:
+          type: string
+        status:
+          type: string
+        subscription_id:
+          type: string
+          format: uuid
+    PageResponseBodyDeliveryResponseBody:
+      properties:
+        has_more:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DeliveryResponseBody"
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+    PageResponseBodySubscriptionResponseBody:
+      properties:
+        has_more:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SubscriptionResponseBody"
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+    ReplayResponseBody:
+      properties:
+        attempt_count:
+          type: integer
+          format: int32
+        delivery_id:
+          type: string
+          format: uuid
+        replayed:
+          type: boolean
+        status:
+          type: string
+    SigningKeyResponseBody:
+      properties:
+        endpoint_id:
+          type: string
+        id:
+          type: string
+          format: uuid
+        public_key:
+          type: string
+        secret:
+          type: string
+        signature_type:
+          type: string
+    SubscriptionResponseBody:
+      properties:
+        created_at:
+          type: string
+          format: date-time
+        endpoint_id:
+          type: string
+        event_types:
+          type: array
+          items:
+            type: string
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        public_key:
+          type: string
+        signature_type:
+          type: string
+        status:
+          type: string
+          enum:
+          - enabled
+          - paused
+          - disabled
+        tenant_id:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
+        url:
+          type: string
+    TestWebhookResponseBody:
+      properties:
+        delivered:
+          type: boolean
+        error:
+          type: string
+        http_status:
+          type: integer
+          format: int32
+        webhook_id:
+          type: string
+          format: uuid
+    UpdateSubscriptionRequestBody:
+      properties:
+        event_types:
+          type: array
+          items:
+            type: string
+          uniqueItems: true
+        name:
+          type: string
+          maxLength: 255
+          minLength: 0
+        url:
+          type: string
+          maxLength: 2048
+          minLength: 0
+      required:
+      - name
+      - url

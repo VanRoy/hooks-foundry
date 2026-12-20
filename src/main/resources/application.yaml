@@ -21,6 +21,11 @@ server:
   shutdown: graceful
 
 management:
+  endpoints:
+    web:
+      exposure:
+        # info: version of the running build
+        include: health,info
   endpoint:
     health:
       # /actuator/health/liveness and /actuator/health/readiness, for container orchestrators
@@ -45,9 +50,21 @@ hooks-foundry:
   #     - name: 'orders-bus'
   #       queue-url: 'https://sqs.eu-west-1.amazonaws.com/123456789012/hooks-foundry-orders'
   #       region: 'eu-west-1'
-  #       format: 'eventbridge'   # raw | sns | eventbridge | cloudevents
+  #       format: 'eventbridge'   # raw | sns | eventbridge | cloudevents | eventgrid
+  # Azure Service Bus queues and Storage queues (Event Grid subscriptions, producers, ...), with Entra ID:
+  #   service-bus:
+  #     - name: 'orders-bus'
+  #       namespace: 'shop-bus.servicebus.windows.net'
+  #       queue: 'hooks-foundry-orders'
+  #       format: 'eventgrid'
+  #   storage-queue:
+  #     - name: 'orders-queue'
+  #       queue-url: 'https://shopevents.queue.core.windows.net/hooks-foundry-orders'
+  #       format: 'eventgrid'
+  #       message-encoding: 'base64'
   # Webhooks are delivered straight from the input message; failed deliveries are retried through
-  # the connector's transport (SQS visibility timeout, or the Kafka retry topics below)
+  # the connector's transport (SQS or Storage queue visibility timeout, Service Bus scheduled messages,
+  # or the Kafka retry topics below)
   delivery:
     kafka:
       # Retry topics of the Kafka connectors' deliveries (not used without Kafka connectors)
@@ -58,6 +75,11 @@ hooks-foundry:
     http:
       connect-timeout: 5s
       read-timeout: 15s
+      # SSRF protection: subscriptions may only target public addresses (see the configuration reference)
+      destinations:
+        allow-private-networks: false
+        allowed-hosts: []
+        require-https: false
     retry:
       # 10s, 20s, 40s ... capped at 1h (each ±30%): ~23h of retries (Kafka: over 10 retry topics)
       max-attempts: 30
@@ -68,5 +90,10 @@ hooks-foundry:
 
 logging:
   level:
+    # Warns on each request that the JDK sets content-length itself: harmless
+    com.azure.core.http.jdk.httpclient.JdkHttpClient: error
+    # Logs routine AMQP link activity as warnings; Service Bus connectors log the actual errors themselves
+    com.azure.core.amqp: error
+    com.azure.messaging.servicebus: error
     org.apache.kafka: warn
     org.springframework.kafka: info

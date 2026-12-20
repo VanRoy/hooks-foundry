@@ -20,3 +20,8 @@ hooks-foundry:
       servers: kafka:9094
       partitions: 3
       replication-factor: 1
+    http:
+      destinations:
+        # The sample receiver runs in this compose project, on a private address. Production setups
+        # keep the default (false): webhooks then only reach public addresses (SSRF protection).
+        allow-private-networks: true

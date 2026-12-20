@@ -101,10 +101,7 @@ Without rule files, Hooks Foundry starts but delivers nothing, and logs a warnin
 |Path |Purpose
 
 |`:8080/tenants/\{tenantId}/subscriptions`
-|Subscription API (see xref:subscriptions.adoc[]).
-
-|`:8080/api/webhook-events`
-|Delivery log and replay API.
+|REST API: subscriptions, delivery log and replay (see xref:api.adoc[]).
 
 |`:8080/ui`
 |Admin console.

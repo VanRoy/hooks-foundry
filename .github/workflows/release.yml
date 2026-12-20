@@ -1,0 +1,45 @@
+# Creates the GitHub Release of a version tag, with the notes of its CHANGELOG.md section.
+# The image itself is built, signed and published by image.yml on the same tag.
+#
+# To release X.Y.Z:
+#   1. In CHANGELOG.md, rename "## [Unreleased]" to "## [X.Y.Z] - YYYY-MM-DD" and add a new empty "## [Unreleased]"
+#   2. Commit on main, then: git tag vX.Y.Z && git push origin vX.Y.Z
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Extract the release notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # Lines between "## [X.Y.Z]" and the next "## [" heading
+          awk -v v="$version" '
+            index($0, "## [" v "]") == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no section for [$version]"
+            exit 1
+          fi
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          # Pre-release versions (1.0.0-rc.1) are not marked as latest
+          [[ "$GITHUB_REF_NAME" == *-* ]] && flags+=(--prerelease)
+          {
+            cat notes.md
+            printf '\n### Container image\n\n```\ndocker pull ghcr.io/%s/hooks-foundry:%s\n```\n' \
+              "${GITHUB_REPOSITORY_OWNER,,}" "${GITHUB_REF_NAME#v}"
+          } > body.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file body.md "${flags[@]}"

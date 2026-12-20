@@ -9,10 +9,10 @@ import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Conditional;
+import org.springframework.beans.factory.BeanRegistrar;
+import org.springframework.beans.factory.BeanRegistry;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
 import org.springframework.kafka.KafkaException;
 import org.springframework.kafka.config.TopicBuilder;
@@ -30,28 +30,58 @@ import org.springframework.util.backoff.ExponentialBackOff;
 
 import java.time.Clock;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
  * Retry topics of the Kafka connectors' deliveries, on the cluster of {@code hooks-foundry.delivery.kafka}.
  * Only present when Kafka connectors are configured.
+ * <p>
+ * Registered by a {@link BeanRegistrar}, decided at runtime: a {@code @Conditional} would be evaluated
+ * once when the native image is built, against the packaged configuration, and freeze the Kafka beans in.
  */
 @Slf4j
+@Import(KafkaDeliveryConfiguration.KafkaDeliveryRegistrar.class)
 @Configuration(proxyBeanMethods = false)
-@Conditional(KafkaConnectors.Configured.class)
 public class KafkaDeliveryConfiguration {
 
     static final String RETRY_CONTAINER = "deliveryRetryContainer";
+    static final String RETRY_TEMPLATE = "deliveryRetryKafkaTemplate";
+    static final String RETRY_SCHEDULER = "deliveryRetryScheduler";
 
-    private final DeliveryProperties.Kafka properties;
+    public static class KafkaDeliveryRegistrar implements BeanRegistrar {
 
-    public KafkaDeliveryConfiguration(DeliveryProperties properties) {
-        this.properties = properties.getKafka();
+        @Override
+        public void register(BeanRegistry registry, Environment environment) {
+            if (KafkaConnectors.bind(environment).isEmpty()) {
+                return;
+            }
+            List<String> connectors = KafkaConnectors.names(environment);
+
+            registry.registerBean(RETRY_TEMPLATE, KafkaTemplate.class, spec -> spec.supplier(context ->
+                    retryKafkaTemplate(context.bean(DeliveryProperties.class).getKafka())));
+            registry.registerBean("kafkaRetryTopics", KafkaRetryTopics.class, spec -> spec.supplier(context -> {
+                @SuppressWarnings("unchecked")
+                KafkaTemplate<String, String> template = context.bean(RETRY_TEMPLATE, KafkaTemplate.class);
+                return new KafkaRetryTopics(template, context.bean(InboundProcessor.class).retryDelays(),
+                        context.bean(DeliveryProperties.class).getKafka().getRetryTopicPrefix(), connectors,
+                        Clock.systemUTC());
+            }));
+            registry.registerBean("deliveryKafkaAdmin", KafkaAdmin.class, spec -> spec.supplier(context ->
+                    new KafkaAdmin(clientProps(context.bean(DeliveryProperties.class).getKafka()))));
+            registry.registerBean("deliveryRetryTopics", KafkaAdmin.NewTopics.class, spec -> spec.supplier(context ->
+                    retryTopics(context.bean(KafkaRetryTopics.class), context.bean(DeliveryProperties.class).getKafka())));
+            registry.registerBean(RETRY_SCHEDULER, ThreadPoolTaskScheduler.class, spec -> spec.supplier(context ->
+                    retryScheduler()));
+            registry.registerBean(RETRY_CONTAINER, ConcurrentMessageListenerContainer.class, spec -> spec.supplier(context ->
+                    retryContainer(context.bean(DeliveryProperties.class).getKafka(), context.bean(KafkaRetryTopics.class),
+                            context.bean(InboundProcessor.class),
+                            context.bean(RETRY_SCHEDULER, ThreadPoolTaskScheduler.class))));
+        }
     }
 
-    @Bean
-    KafkaTemplate<String, String> deliveryRetryKafkaTemplate() {
-        Map<String, Object> props = clientProps();
+    static KafkaTemplate<String, String> retryKafkaTemplate(DeliveryProperties.Kafka properties) {
+        Map<String, Object> props = clientProps(properties);
         props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         props.putIfAbsent(ProducerConfig.ACKS_CONFIG, "all");
@@ -59,20 +89,7 @@ public class KafkaDeliveryConfiguration {
         return new KafkaTemplate<>(new DefaultKafkaProducerFactory<>(props));
     }
 
-    @Bean
-    KafkaRetryTopics kafkaRetryTopics(@Qualifier("deliveryRetryKafkaTemplate") KafkaTemplate<String, String> template,
-                                      InboundProcessor processor, Environment environment) {
-        return new KafkaRetryTopics(template, processor.retryDelays(), properties.getRetryTopicPrefix(),
-                KafkaConnectors.names(environment), Clock.systemUTC());
-    }
-
-    @Bean
-    KafkaAdmin deliveryKafkaAdmin() {
-        return new KafkaAdmin(clientProps());
-    }
-
-    @Bean
-    KafkaAdmin.NewTopics deliveryRetryTopics(KafkaRetryTopics retryTopics) {
+    static KafkaAdmin.NewTopics retryTopics(KafkaRetryTopics retryTopics, DeliveryProperties.Kafka properties) {
         return new KafkaAdmin.NewTopics(retryTopics.topics().stream()
                 .map(topic -> TopicBuilder.name(topic)
                         .partitions(properties.getPartitions())
@@ -82,19 +99,17 @@ public class KafkaDeliveryConfiguration {
     }
 
     /** Resumes paused retry partitions when their head record becomes due. */
-    @Bean
-    ThreadPoolTaskScheduler deliveryRetryScheduler() {
+    static ThreadPoolTaskScheduler retryScheduler() {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(2);
         scheduler.setThreadNamePrefix("delivery-retry-");
         return scheduler;
     }
 
-    @Bean(RETRY_CONTAINER)
-    ConcurrentMessageListenerContainer<String, String> deliveryRetryContainer(
-            KafkaRetryTopics retryTopics, InboundProcessor processor,
-            @Qualifier("deliveryRetryScheduler") ThreadPoolTaskScheduler scheduler) {
-        Map<String, Object> props = clientProps();
+    static ConcurrentMessageListenerContainer<String, String> retryContainer(
+            DeliveryProperties.Kafka properties, KafkaRetryTopics retryTopics, InboundProcessor processor,
+            ThreadPoolTaskScheduler scheduler) {
+        Map<String, Object> props = clientProps(properties);
         props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
         props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
         props.putIfAbsent(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
@@ -135,7 +150,7 @@ public class KafkaDeliveryConfiguration {
         }, backOff);
     }
 
-    private Map<String, Object> clientProps() {
+    private static Map<String, Object> clientProps(DeliveryProperties.Kafka properties) {
         Map<String, Object> props = new HashMap<>(properties.getProperties());
         props.put(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, properties.requireServers());
         return props;

@@ -1,10 +1,22 @@
 package com.github.vanroy.hooksfoundry;
 
+import com.jayway.jsonpath.JsonPath;
 import org.assertj.db.type.DateTimeValue;
 import org.assertj.db.type.TimeValue;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.jdbc.Sql;
+
+import java.util.Map;
+import java.util.Objects;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.matching;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static org.assertj.core.api.Assertions.assertThat;
 
 @Sql("data/truncate_db.sql")
 class SubscriptionRestApiIT extends AbstractIntegrationTest {
@@ -117,5 +129,179 @@ class SubscriptionRestApiIT extends AbstractIntegrationTest {
                 .expectStatus().isBadRequest();
 
         assertThatTable("subscription").hasNumberOfRows(0);
+    }
+
+    @Test
+    void shouldReadListUpdateAndDeleteSubscriptionsOfATenantOnly() {
+        String id = create("acme", "https://hooks.example.com/a", "first");
+        create("acme", "https://hooks.example.com/b", "second");
+        String other = create("globex", "https://hooks.example.com/c", "other tenant");
+
+        restTestClient.get().uri("/tenants/acme/subscriptions").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.items.length()").isEqualTo(2)
+                .jsonPath("$.items[0].name").isEqualTo("second") // newest first
+                .jsonPath("$.has_more").isEqualTo(false);
+        restTestClient.get().uri("/tenants/acme/subscriptions?size=1").exchange()
+                .expectBody()
+                .jsonPath("$.items.length()").isEqualTo(1)
+                .jsonPath("$.has_more").isEqualTo(true);
+
+        restTestClient.get().uri("/tenants/acme/subscriptions/{id}", id).exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.tenant_id").isEqualTo("acme")
+                .jsonPath("$.url").isEqualTo("https://hooks.example.com/a")
+                .jsonPath("$.status").isEqualTo("enabled")
+                .jsonPath("$.event_types[0]").isEqualTo("order.created")
+                .jsonPath("$.signature_type").isEqualTo("symmetric")
+                .jsonPath("$.secret").doesNotExist();
+
+        // Another tenant's subscription is invisible, whatever the operation
+        restTestClient.get().uri("/tenants/acme/subscriptions/{id}", other).exchange().expectStatus().isNotFound();
+        restTestClient.delete().uri("/tenants/acme/subscriptions/{id}", other).exchange().expectStatus().isNotFound();
+        restTestClient.post().uri("/tenants/acme/subscriptions/{id}/rotate-key", other).exchange().expectStatus().isNotFound();
+        restTestClient.get().uri("/tenants/acme/subscriptions/{id}/deliveries", other).exchange().expectStatus().isNotFound();
+
+        restTestClient.put().uri("/tenants/acme/subscriptions/{id}", id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("""
+                        {"url": "https://hooks.example.com/new", "name": "renamed", "event_types": ["order.shipped", "order.created"]}""")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.name").isEqualTo("renamed")
+                .jsonPath("$.url").isEqualTo("https://hooks.example.com/new")
+                .jsonPath("$.event_types[0]").isEqualTo("order.created")
+                .jsonPath("$.event_types[1]").isEqualTo("order.shipped");
+
+        restTestClient.put().uri("/tenants/acme/subscriptions/{id}/status", id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"status\": \"paused\"}")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.status").isEqualTo("paused");
+        restTestClient.get().uri("/tenants/acme/subscriptions?status=paused").exchange()
+                .expectBody().jsonPath("$.items.length()").isEqualTo(1);
+
+        restTestClient.delete().uri("/tenants/acme/subscriptions/{id}", id).exchange().expectStatus().isNoContent();
+        restTestClient.get().uri("/tenants/acme/subscriptions/{id}", id).exchange().expectStatus().isNotFound();
+        assertThatTable("subscription").hasNumberOfRows(2);
+    }
+
+    @Test
+    void shouldRejectInvalidUpdates() {
+        String id = create("acme", "https://hooks.example.com/a", "first");
+        for (String body : new String[]{
+                "{\"url\": \"ftp://hooks.example.com\", \"name\": \"x\"}",
+                "{\"url\": \"https://hooks.example.com\", \"name\": \"\"}",
+                "{\"name\": \"no url\"}",
+        }) {
+            restTestClient.put().uri("/tenants/acme/subscriptions/{id}", id)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .exchange()
+                    .expectStatus().isBadRequest();
+        }
+        restTestClient.put().uri("/tenants/acme/subscriptions/{id}/status", id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"status\": \"sleeping\"}")
+                .exchange()
+                .expectStatus().isBadRequest();
+    }
+
+    @Test
+    void shouldRotateTheSigningKey() {
+        String id = create("acme", "https://hooks.example.com/a", "first");
+
+        restTestClient.post().uri("/tenants/acme/subscriptions/{id}/rotate-key", id).exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.id").isEqualTo(id)
+                .jsonPath("$.secret").value(s -> assertThat((String) s).matches("whsec_" + B64));
+
+        // The previous key stays for the grace period
+        assertThatTable("subscription").row()
+                .value("signatures").is(pgObjectMatch("\\[\\{\"secret\": \"whsec_" + B64 + "\", \"expiration\": null, \"public_key\": null}, "
+                        + "\\{\"secret\": \"whsec_" + B64 + "\", \"expiration\": \"[^\"]+\", \"public_key\": null}]"));
+    }
+
+    @Test
+    void shouldSendATestWebhookAndLogIt() {
+        wireMock.register(post("/test-hook").willReturn(aResponse().withStatus(204)));
+        String id = create("acme", "http://localhost:8888/test-hook", "test me");
+
+        restTestClient.post().uri("/tenants/acme/subscriptions/{id}/test", id).exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.delivered").isEqualTo(true)
+                .jsonPath("$.webhook_id").value(w -> assertThat((String) w).matches(UUID_REGEX));
+
+        wireMock.verifyThat(1, postRequestedFor(urlEqualTo("/test-hook"))
+                .withHeader("X-HookFoundry-Event", equalTo("hooks-foundry.test"))
+                .withHeader("webhook-signature", matching("v1," + B64)));
+
+        restTestClient.get().uri("/tenants/acme/subscriptions/{id}/deliveries", id).exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.items.length()").isEqualTo(1)
+                .jsonPath("$.items[0].status").isEqualTo("SUCCESS")
+                .jsonPath("$.items[0].event_type").isEqualTo("hooks-foundry.test")
+                .jsonPath("$.items[0].payload").doesNotExist();
+        String deliveryId = firstDeliveryId(id);
+
+        restTestClient.get().uri("/tenants/acme/subscriptions/{id}/deliveries/{d}", id, deliveryId).exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.payload").value(p -> assertThat((String) p).contains("\"type\":\"hooks-foundry.test\""));
+        restTestClient.get().uri("/tenants/acme/subscriptions/{id}/deliveries?status=FAILED", id).exchange()
+                .expectBody().jsonPath("$.items.length()").isEqualTo(0);
+        // Successful deliveries are not replayed
+        restTestClient.post().uri("/tenants/acme/subscriptions/{id}/deliveries/{d}/replay", id, deliveryId).exchange()
+                .expectStatus().isEqualTo(409);
+    }
+
+    @Test
+    void shouldReportAFailedTestWebhookWithoutRetryingIt() {
+        wireMock.register(post("/down").willReturn(aResponse().withStatus(503)));
+        String id = create("acme", "http://localhost:8888/down", "down");
+
+        restTestClient.post().uri("/tenants/acme/subscriptions/{id}/test", id).exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.delivered").isEqualTo(false)
+                .jsonPath("$.http_status").isEqualTo(503)
+                .jsonPath("$.error").value(e -> assertThat((String) e).contains("503"));
+        restTestClient.get().uri("/tenants/acme/subscriptions/{id}/deliveries", id).exchange()
+                .expectBody().jsonPath("$.items[0].status").isEqualTo("FAILED");
+
+        restTestClient.put().uri("/tenants/acme/subscriptions/{id}/status", id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"status\": \"disabled\"}")
+                .exchange().expectStatus().isOk();
+        restTestClient.post().uri("/tenants/acme/subscriptions/{id}/test", id).exchange()
+                .expectStatus().isEqualTo(409);
+    }
+
+    private String create(String tenant, String url, String name) {
+        Map<?, ?> created = restTestClient.post()
+                .uri("/tenants/{tenantId}/subscriptions", tenant)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("""
+                        {"url": "%s", "name": "%s", "event_types": ["order.created"]}""".formatted(url, name))
+                .exchange()
+                .expectStatus().isCreated()
+                .expectBody(Map.class)
+                .returnResult().getResponseBody();
+        return String.valueOf(Objects.requireNonNull(created).get("id"));
+    }
+
+    private String firstDeliveryId(String subscriptionId) {
+        String page = restTestClient.get().uri("/tenants/acme/subscriptions/{id}/deliveries", subscriptionId)
+                .exchange()
+                .expectBody(String.class)
+                .returnResult().getResponseBody();
+        return JsonPath.read(Objects.requireNonNull(page), "$.items[0].id");
     }
 }

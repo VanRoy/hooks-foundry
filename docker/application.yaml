@@ -22,3 +22,7 @@ hooks-foundry:
   delivery:
     kafka:
       servers: 'kafka:9094'
+    http:
+      destinations:
+        # Development stack: webhooks may target local receivers (blocked by default, SSRF protection)
+        allow-private-networks: true

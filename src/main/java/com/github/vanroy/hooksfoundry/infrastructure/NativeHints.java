@@ -2,6 +2,7 @@ package com.github.vanroy.hooksfoundry.infrastructure;
 
 import com.github.vanroy.hooksfoundry.domain.models.Delivery;
 import com.github.vanroy.hooksfoundry.domain.models.Signature;
+import com.github.vanroy.hooksfoundry.endpoints.messaging.azure.AzureOAuthBearerLoginCallbackHandler;
 import org.apache.kafka.clients.consumer.CooperativeStickyAssignor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.aot.hint.MemberCategory;
@@ -28,6 +29,9 @@ public class NativeHints {
             new BindingReflectionHintsRegistrar().registerReflectionHints(hints.reflection(), Delivery.class, Signature.class);
             // Consumer partition.assignment.strategy is configured by class name (KafkaConfiguration)
             hints.reflection().registerType(TypeReference.of(CooperativeStickyAssignor.class),
+                    MemberCategory.INVOKE_PUBLIC_CONSTRUCTORS);
+            // Event Hubs: Entra ID login callback, configured by name (sasl.login.callback.handler.class)
+            hints.reflection().registerType(TypeReference.of(AzureOAuthBearerLoginCallbackHandler.class),
                     MemberCategory.INVOKE_PUBLIC_CONSTRUCTORS);
             // Default rule location (classpath*:rules/*.yaml); production images read rules from files
             hints.resources().registerPattern("rules/*.yaml").registerPattern("rules/*.yml");

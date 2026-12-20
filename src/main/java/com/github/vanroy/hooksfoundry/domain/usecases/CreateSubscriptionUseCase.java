@@ -1,9 +1,11 @@
 package com.github.vanroy.hooksfoundry.domain.usecases;
 
+import com.github.vanroy.hooksfoundry.domain.exceptions.InvalidDestinationException;
 import com.github.vanroy.hooksfoundry.domain.exceptions.InvalidSigningKeyException;
 import com.github.vanroy.hooksfoundry.domain.models.Signature;
 import com.github.vanroy.hooksfoundry.domain.models.SignatureType;
 import com.github.vanroy.hooksfoundry.domain.models.Subscription;
+import com.github.vanroy.hooksfoundry.domain.ports.DestinationPolicy;
 import com.github.vanroy.hooksfoundry.domain.ports.SubscriptionRepository;
 import lombok.Builder;
 import lombok.RequiredArgsConstructor;
@@ -21,12 +23,15 @@ import java.util.UUID;
 public class CreateSubscriptionUseCase {
 
     private final SubscriptionRepository repository;
+    private final DestinationPolicy destinationPolicy;
 
     /**
      * @throws InvalidSigningKeyException when a provided secret is not a valid {@code whsec_} secret,
      *                                    or a secret is provided for an asymmetric subscription
+     * @throws InvalidDestinationException when the URL is not an allowed destination
      */
     public Response execute(Request request) {
+        destinationPolicy.check(request.getUrl());
         Subscription subscription = repository.create(request.toModel());
         Signature key = subscription.getCurrentSignature();
         return new Response(

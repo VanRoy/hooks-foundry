@@ -18,7 +18,9 @@ COPY gradle gradle
 RUN --mount=type=cache,target=/root/.gradle ./gradlew --quiet dependencies > /dev/null
 
 COPY src src
-RUN --mount=type=cache,target=/root/.gradle ./gradlew --quiet nativeCompile \
+# Release version (e.g. 1.2.3), recorded in the executable's build info (/actuator/info)
+ARG VERSION=dev
+RUN --mount=type=cache,target=/root/.gradle ./gradlew --quiet nativeCompile -PreleaseVersion="${VERSION}" \
  && cp build/native/nativeCompile/hooks-foundry /workspace/hooks-foundry
 
 # ---------- runtime ----------

@@ -87,16 +87,6 @@ public class WebhookEventLogJdbcRepository implements WebhookEventLogRepository 
     }
 
     @Override
-    public List<EventLog> findBySubscriptionId(UUID subscriptionId) {
-        return jdbcTemplate.query(
-                        "SELECT * FROM webhook_event_logs WHERE subscription_id = ? ORDER BY created_at DESC",
-                        rowMapper, subscriptionId)
-                .stream()
-                .map(WebhookEventLogMapper::toEventModel)
-                .toList();
-    }
-
-    @Override
     public Optional<EventLog> findById(UUID id) {
         // query() returns an empty list for a missing row; queryForObject would throw
         return jdbcTemplate.query("SELECT * FROM webhook_event_logs WHERE id = ?", rowMapper, id)

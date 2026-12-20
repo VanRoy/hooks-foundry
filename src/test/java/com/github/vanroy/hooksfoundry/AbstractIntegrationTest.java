@@ -57,6 +57,11 @@ import static org.assertj.db.api.Assertions.assertThat;
         "hooks-foundry.connectors.kafka[0].ingest-retry.max-attempts=2",
         "hooks-foundry.connectors.kafka[0].ingest-retry.initial-backoff-ms=100",
         "hooks-foundry.connectors.kafka[0].ingest-retry.max-backoff-ms=200",
+        "hooks-foundry.connectors.kafka[1].name=cloudevents",
+        "hooks-foundry.connectors.kafka[1].servers=localhost:9092",
+        "hooks-foundry.connectors.kafka[1].topic-pattern=orders-ce",
+        "hooks-foundry.connectors.kafka[1].format=cloudevents",
+        "hooks-foundry.connectors.kafka[1].properties[metadata.max.age.ms]=1000",
         "hooks-foundry.delivery.kafka.servers=localhost:9092",
         "hooks-foundry.delivery.kafka.partitions=3",
         "hooks-foundry.delivery.retry.max-attempts=" + AbstractIntegrationTest.DELIVERY_MAX_ATTEMPTS,
@@ -64,7 +69,12 @@ import static org.assertj.db.api.Assertions.assertThat;
         "hooks-foundry.delivery.retry.multiplier=2.0",
         "hooks-foundry.delivery.retry.max-interval=1s",
         "hooks-foundry.delivery.retry.jitter=0.3",
-        "hooks-foundry.delivery.http.read-timeout=2s"
+        "hooks-foundry.delivery.http.read-timeout=2s",
+        // WireMock runs on localhost (the blocking itself is covered by NetworkDestinationPolicyTest)
+        "hooks-foundry.delivery.http.destinations.allow-private-networks=true",
+        // OpenAPI description (OpenApiSpecIT): the REST API only, stable output
+        "springdoc.paths-to-match=/tenants/**",
+        "springdoc.writer-with-order-by-keys=true"
 })
 public abstract class AbstractIntegrationTest {
 
@@ -119,8 +129,8 @@ public abstract class AbstractIntegrationTest {
         adminProp.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092");
 
         try (AdminClient client = AdminClient.create(adminProp)) {
-            client.deleteTopics(List.of("orders"));
-            client.createTopics(List.of(new NewTopic("orders", 1, (short) 1)));
+            client.deleteTopics(List.of("orders", "orders-ce"));
+            client.createTopics(List.of(new NewTopic("orders", 1, (short) 1), new NewTopic("orders-ce", 1, (short) 1)));
         }
     }
 

@@ -55,6 +55,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         // No Kafka connector: an empty value replaces the packaged list
         "hooks-foundry.connectors.kafka=",
+        // WireMock runs on localhost
+        "hooks-foundry.delivery.http.destinations.allow-private-networks=true",
         "spring.ssl.bundle.jks.aws-emulator.truststore.location=file:build/aws-emulator/9297/truststore.p12",
         "spring.ssl.bundle.jks.aws-emulator.truststore.type=PKCS12",
         "hooks-foundry.connectors.sqs[0].name=sqs-raw",
@@ -268,7 +270,7 @@ class SqsConnectorIT {
         wireMock.register(post("/replayed").willReturn(aResponse().withStatus(200)));
         UUID logId = (UUID) logOf(subscription).get("id");
         restTestClient.post()
-                .uri("/api/webhook-events/replay/{subscriptionId}/{webhookId}", subscription, logId)
+                .uri("/tenants/{tenantId}/subscriptions/{subscriptionId}/deliveries/{deliveryId}/replay", tenant, subscription, logId)
                 .exchange()
                 .expectStatus().isEqualTo(HttpStatus.ACCEPTED);
 

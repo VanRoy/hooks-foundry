@@ -2,7 +2,7 @@
 # Full stack, Hooks Foundry included:  docker compose --profile app up --build
 services:
   postgres:
-    image: 'postgres:17.2'
+    image: 'postgres:18.7'
     environment:
       - 'POSTGRES_DB=hooks'
       - 'POSTGRES_PASSWORD=hooks'
@@ -17,7 +17,7 @@ services:
     labels:
       org.springframework.boot.service-connection: postgres
   kafka:
-    image: 'apache/kafka-native:3.9.0'
+    image: 'apache/kafka-native:4.4.0'
     ports:
       - '9092:9092'
     environment:
@@ -69,10 +69,42 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+  # Azure emulators, only with "--profile azure" (the Azure connector tests activate it). The Service Bus
+  # emulator needs SQL Server (amd64 only: emulated on Apple silicon, ~2 GB of memory).
+  servicebus-emulator:
+    profiles: ['azure']
+    image: 'mcr.microsoft.com/azure-messaging/servicebus-emulator:latest'
+    ports:
+      - '127.0.0.1:5672:5672'
+      - '127.0.0.1:5300:5300'
+    environment:
+      SQL_SERVER: servicebus-sql
+      MSSQL_SA_PASSWORD: 'Hooks-Foundry-1'
+      ACCEPT_EULA: 'Y'
+    volumes:
+      - './docker/servicebus-emulator/Config.json:/ServiceBus_Emulator/ConfigFiles/Config.json:ro'
+    depends_on:
+      - servicebus-sql
+  servicebus-sql:
+    profiles: ['azure']
+    image: 'mcr.microsoft.com/mssql/server:2022-latest'
+    platform: linux/amd64
+    environment:
+      MSSQL_SA_PASSWORD: 'Hooks-Foundry-1'
+      ACCEPT_EULA: 'Y'
+    labels:
+      # Internal to the emulator: nothing to connect to, nor wait for
+      org.springframework.boot.ignore: true
+  azurite:
+    profiles: ['azure']
+    image: 'mcr.microsoft.com/azure-storage/azurite:latest'
+    command: ['azurite-queue', '--queueHost', '0.0.0.0', '--skipApiVersionCheck', '--loose']
+    ports:
+      - '127.0.0.1:10001:10001'
   wiremock:
     ports:
       - '8888:8080'
-    image: 'wiremock/wiremock:3.10.0-1'
+    image: 'wiremock/wiremock:3.13.3-1'
     entrypoint: ['/docker-entrypoint.sh', '--global-response-templating', '--disable-gzip', '--verbose']
   # Hooks Foundry itself, built from the sources: only with "--profile app"
   app:

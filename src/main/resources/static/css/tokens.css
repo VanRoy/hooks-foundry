@@ -1,0 +1,37 @@
+/* Design tokens shared by the admin console (app.css) and the Antora docs UI (docs/ui, see antora-playbook.yml). */
+@layer tokens {
+  :root {
+    color-scheme: light dark;
+    &[data-theme="dark"] { color-scheme: dark; }
+    &[data-theme="light"] { color-scheme: light; }
+
+    /* Palette sampled from docs/banner.png: charcoal badge, brick-red logo, rust panels, brushed steel */
+    --charcoal: oklch(23.5% .012 255);   /* #1b1f24 logo badge */
+    --brick:    oklch(57.5% .155 31);    /* #bc483a logo red */
+    --rust:     oklch(60% .165 42);      /* #bc5027 rust panels */
+    --copper:   oklch(52% .035 45);      /* #786359 worn copper */
+    --steel:    oklch(64% .004 255);     /* #8f8f90 brushed steel */
+
+    --bg:          light-dark(oklch(96.8% .004 75), oklch(19% .01 255));
+    --surface:     light-dark(oklch(99.3% .002 75), var(--charcoal));
+    --surface-2:   light-dark(oklch(94.5% .005 75), oklch(27.5% .013 255));
+    --border:      light-dark(oklch(88.5% .007 255), oklch(33% .014 255));
+    --text:        light-dark(var(--charcoal),       oklch(91% .005 80));
+    --text-muted:  light-dark(oklch(48% .012 255),   oklch(70% .008 255));
+
+    --accent:      light-dark(oklch(55% .16 31), oklch(61% .165 33));
+    --accent-text: light-dark(oklch(50% .16 31), oklch(73% .14 36));
+    --accent-soft: light-dark(oklch(57.5% .155 31 / .1), oklch(57.5% .155 31 / .2));
+
+    --ok:      light-dark(oklch(52% .13 155), oklch(74% .14 155));
+    --warn:    light-dark(oklch(60% .14 75),  oklch(80% .14 80));
+    --err:     light-dark(oklch(53% .22 5),   oklch(69% .21 3));   /* crimson, kept apart from brand brick */
+    --neutral: light-dark(oklch(56% .008 255), var(--steel));
+
+    --font-ui: "Inter var", Inter, system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    --radius: 8px;
+    --radius-sm: 6px;
+    --shadow: 0 12px 40px oklch(0% 0 0 / .35), 0 2px 8px oklch(0% 0 0 / .2);
+  }
+}

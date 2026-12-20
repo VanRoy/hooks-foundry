@@ -32,6 +32,7 @@ The map keys of `properties` contain dots, which environment variables can't exp
 |===
 
 Any other `spring.datasource.*` / `spring.flyway.*` setting of Spring Boot applies.
+On Azure, the password can be replaced by an Entra ID token: see xref:azure.adoc#postgresql[Passwordless PostgreSQL].
 
 [#connectors]
 == Input connectors
@@ -52,7 +53,7 @@ It decides what the rules match, and which id keeps the `webhook-id` of an event
 
 |`raw` (default)
 |The message, as is.
-|The message's position (Kafka topic, partition and offset) or SQS message id.
+|The message's position (Kafka topic, partition and offset), or its SQS, Service Bus or Storage queue message id.
 
 |`sns`
 |The `Message` of an Amazon SNS notification. Without an SNS envelope (raw message delivery), the message itself.
@@ -65,7 +66,17 @@ It decides what the rules match, and which id keeps the `webhook-id` of an event
 |`cloudevents`
 |The whole CloudEvent in structured JSON mode: `type`, `source`, `data`, ...
 |`source` and `id`.
+
+|`eventgrid`
+|The whole Azure Event Grid event (Event Grid schema): `eventType`, `subject`, `data`, ...
+|`topic` and `id`.
 |===
+
+Event Grid subscriptions using the CloudEvents schema need the `cloudevents` format instead.
+
+With Kafka, `cloudevents` also accepts events in binary content mode, the usual encoding of the CloudEvents SDKs: attributes in `ce_*` headers and the record value as `data`.
+A record with a `ce_specversion` header is rebuilt in structured mode before the rules see it, so the same rules match both modes.
+Its `content-type` header becomes `datacontenttype`; JSON data (or data without a content type) is parsed, `text/*` data becomes a string and anything else is kept as `data_base64`.
 
 A message that doesn't match its format, e.g. an EventBridge connector receiving something without `id`, `source` and `detail`, can never be processed: it is dead-lettered like invalid JSON.
 
@@ -205,7 +216,7 @@ hooks-foundry:
 |`visibility-timeout`
 |`60s`
 |Visibility of a message being processed.
-It is extended every half period until the processing ends, so slow endpoints never make a message visible to another consumer.
+It is extended every third of it until the processing ends, so slow endpoints never make a message visible to another consumer.
 
 |`dlq-queue-url`
 |_none_
@@ -222,6 +233,130 @@ Without it, they stay in the queue until its redrive policy moves them.
 |===
 
 Credentials come from the AWS SDK default chain: environment variables, web identity (EKS IRSA or Pod Identity), ECS task role, instance profile, ...
+
+[#service-bus-connectors]
+=== Azure Service Bus: `hooks-foundry.connectors.service-bus[]`
+
+Each Service Bus connector consumes one queue, typically fed by Event Grid or by a topic subscription forwarding to it.
+See xref:azure.adoc[] for the Azure side.
+
+[source,yaml]
+----
+hooks-foundry:
+  connectors:
+    service-bus:
+      - name: orders-bus
+        namespace: shop-bus.servicebus.windows.net
+        queue: hooks-foundry-orders
+        format: eventgrid
+----
+
+[cols="3,1,3"]
+|===
+|Property |Default |Description
+
+|`name`
+|_none_
+|Connector name, recorded with each delivery for xref:operations.adoc#replay[replays]. *Required.*
+
+|`namespace`
+|_none_
+|Fully qualified namespace, authenticated with Entra ID. *Required*, unless `connection-string` is set.
+
+|`connection-string`
+|_none_
+|Shared access signature connection string, instead of `namespace` (or the emulator's).
+
+|`queue`
+|_none_
+|Queue consumed, which also receives the retries and replays of its messages. *Required.*
+
+|`managed-identity-client-id`
+|_none_
+|Client id of the user-assigned managed identity, or of the workload identity.
+
+|`format`
+|`raw`
+|xref:#input-formats[Input format] of the messages.
+
+|`concurrency`
+|`8`
+|Messages processed in parallel.
+
+|`prefetch`
+|`0`
+|Messages fetched ahead of processing.
+
+|`max-lock-renew-duration`
+|`10m`
+|The lock of a message being processed is renewed until it ends, at most this long.
+|===
+
+[#storage-queue-connectors]
+=== Azure Storage queues: `hooks-foundry.connectors.storage-queue[]`
+
+[source,yaml]
+----
+hooks-foundry:
+  connectors:
+    storage-queue:
+      - name: orders-queue
+        queue-url: https://shopevents.queue.core.windows.net/hooks-foundry-orders
+        format: eventgrid
+        message-encoding: base64
+----
+
+[cols="3,1,3"]
+|===
+|Property |Default |Description
+
+|`name`
+|_none_
+|Connector name, recorded with each delivery for xref:operations.adoc#replay[replays]. *Required.*
+
+|`queue-url`
+|_none_
+|URL of the queue, authenticated with Entra ID. *Required*, unless `connection-string` and `queue` are set.
+Startup fails if the queue doesn't exist.
+
+|`connection-string` / `queue`
+|_none_
+|Storage account connection string (or Azurite's) and queue name, instead of `queue-url`.
+
+|`managed-identity-client-id`
+|_none_
+|Client id of the user-assigned managed identity, or of the workload identity.
+
+|`format`
+|`raw`
+|xref:#input-formats[Input format] of the messages.
+
+|`message-encoding`
+|`none`
+|`base64` for messages written by Event Grid or Azure Functions.
+
+|`concurrency`
+|`4`
+|Polling loops. Each one processes up to `max-messages` messages in parallel.
+
+|`max-messages`
+|`32`
+|Messages per receive, 1 to 32.
+
+|`poll-interval` / `max-poll-interval`
+|`1s` / `10s`
+|Wait after an empty receive, doubled up to the maximum. Storage queues have no long polling.
+
+|`visibility-timeout`
+|`60s`
+|Visibility of a message being processed, extended every third of it until the processing ends.
+
+|`poison-queue`
+|`<queue>-poison`
+|Queue (same account) receiving the messages that can never be processed, which are then deleted.
+|===
+
+The retry schedule must fit the 7-day visibility limit of Storage queues: startup fails otherwise.
 
 [#delivery]
 == Delivery: `hooks-foundry.delivery`
@@ -245,6 +380,19 @@ Failed deliveries are retried through the transport of their connector:
 |`http.read-timeout`
 |`15s`
 |Response timeout. A timeout counts as a failed attempt and is retried.
+
+|`http.destinations.allow-private-networks`
+|`false`
+|Let subscriptions target loopback, private (RFC 1918, IPv6 unique local), link-local and other non-public addresses.
+See <<destinations>>.
+
+|`http.destinations.allowed-hosts`
+|`[]`
+|Host names allowed whatever address they resolve to, e.g. `receiver.internal`.
+
+|`http.destinations.require-https`
+|`false`
+|Reject `http://` subscription URLs.
 
 |`retry.max-attempts`
 |`30`
@@ -275,6 +423,21 @@ With SQS, it is honored in full (up to 12 h).
 With Kafka, it is capped at the upper bound of that delay's jitter range, because the records of a retry topic are consumed in order.
 For example, a 10 s delay with 30% jitter can be lengthened to at most 13 s.
 Which responses are retried is described in xref:operations.adoc#delivery-outcomes[Delivery outcomes].
+
+[#destinations]
+=== Allowed destinations (SSRF protection)
+
+Subscription URLs come from API clients, so by default webhooks only reach *public* addresses.
+Otherwise anyone able to create a subscription could make Hooks Foundry call internal services or the cloud metadata endpoint (`169.254.169.254`).
+
+The host of the URL is resolved, and every address it resolves to must be public.
+Loopback (`localhost`, `127.0.0.0/8`, `::1`), private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`), link-local (`169.254.0.0/16`, `fe80::/10`), carrier-grade NAT (`100.64.0.0/10`), multicast and reserved ranges are refused.
+The check runs when a subscription is created or updated (`400`), and again before every attempt, since a host name can be re-pointed later.
+A blocked attempt fails permanently and is dead-lettered.
+URLs with credentials (`https://user:pass@...`) are refused, and redirects are never followed.
+
+To deliver to receivers on your own network, list their host names in `allowed-hosts`.
+Use `allow-private-networks: true` only for development or when every API client is trusted: the quickstart sets it, because its sample receiver runs in Docker.
 
 [#delivery-kafka]
 === Kafka retry topics: `hooks-foundry.delivery.kafka`

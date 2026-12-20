@@ -1,7 +1,7 @@
 @import com.github.vanroy.hooksfoundry.endpoints.ui.views.Views.RevealedKey
 @param RevealedKey key
-<%-- hx-history=false: htmx must not keep this page (and the secret) in its localStorage history cache --%>
-<dialog data-open hx-history="false" aria-labelledby="key-dialog-title">
+<%-- htmx 4 keeps no history cache (Back re-fetches the URL from the server), so the secret is never stored client-side --%>
+<dialog data-open aria-labelledby="key-dialog-title">
     <header>
         <span class="icon-wrap">@template.components.icon(name = "key")</span>
         <div><h2 id="key-dialog-title" style="font-size:16px">${key.title()}</h2><div class="muted" style="font-size:12.5px">${key.subtitle()}</div></div>

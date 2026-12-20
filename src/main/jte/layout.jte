@@ -20,7 +20,7 @@
     <script src="/webjars/htmx.org/dist/htmx.min.js" defer></script>
     <script src="/js/app.js" defer></script>
 </head>
-<body hx-boost="true">
+<body hx-boost:inherited="true">
 <div class="app">
     <nav class="sidebar" aria-label="Main">
         <a class="brand" href="/ui/subscriptions" style="padding:2px 6px 20px;background:none"><img src="/img/logo.svg" alt="" width="40" height="40"><div class="word"><b>HOOKS</b><small>FOUNDRY</small></div></a>

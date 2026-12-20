@@ -20,8 +20,6 @@ public interface WebhookEventLogRepository {
      */
     void recordAttempt(EventLog attempt);
 
-    List<EventLog> findBySubscriptionId(UUID subscriptionId);
-
     Optional<EventLog> findById(UUID id);
 
     /** Current status of each delivery that has a log row (missing ids have none yet). */

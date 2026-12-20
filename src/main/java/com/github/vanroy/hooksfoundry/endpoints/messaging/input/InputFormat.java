@@ -12,5 +12,7 @@ public enum InputFormat {
     /** Amazon EventBridge event: rules match the whole envelope ({@code source}, {@code detail-type}, {@code detail}). */
     EVENTBRIDGE,
     /** CloudEvents in structured JSON mode: rules match the whole envelope ({@code type}, {@code source}, {@code data}). */
-    CLOUDEVENTS
+    CLOUDEVENTS,
+    /** Azure Event Grid event (Event Grid schema): rules match the whole envelope ({@code eventType}, {@code subject}, {@code data}). */
+    EVENTGRID
 }

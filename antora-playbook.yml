@@ -13,6 +13,30 @@ ui:
   bundle:
     url: https://gitlab.com/antora/antora-ui-default/-/jobs/artifacts/HEAD/raw/build/ui-bundle.zip?job=bundle-stable
     snapshot: true
+  # Hooks Foundry theme on top of the default UI, matching the admin console.
+  # Tokens and logo are read straight from the console's static resources (single source of truth).
+  supplemental_files:
+    - path: css/tokens.css
+      contents: ./src/main/resources/static/css/tokens.css
+    - path: img/logo.svg
+      contents: ./src/main/resources/static/img/logo.svg
+    - path: css/hooks-foundry.css
+      contents: ./docs/ui/css/hooks-foundry.css
+    - path: js/theme.js
+      contents: ./docs/ui/js/theme.js
+    # @asciidoctor/tabs needs its own stylesheet and script in the UI
+    - path: css/tabs.css
+      contents: ./node_modules/@asciidoctor/tabs/dist/css/tabs.css
+    - path: js/vendor/tabs.js
+      contents: ./node_modules/@asciidoctor/tabs/dist/js/tabs.js
+    - path: partials/head-styles.hbs
+      contents: ./docs/ui/partials/head-styles.hbs
+    - path: partials/header-content.hbs
+      contents: ./docs/ui/partials/header-content.hbs
+    - path: partials/footer-content.hbs
+      contents: ./docs/ui/partials/footer-content.hbs
+    - path: partials/footer-scripts.hbs
+      contents: ./docs/ui/partials/footer-scripts.hbs
 asciidoc:
   attributes:
     # Shared values, used as {image} etc. in pages

@@ -2,7 +2,9 @@ package com.github.vanroy.hooksfoundry.endpoints.apis.dtos;
 
 import com.github.vanroy.hooksfoundry.domain.models.SignatureType;
 import com.github.vanroy.hooksfoundry.domain.usecases.CreateSubscriptionUseCase;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import org.hibernate.validator.constraints.URL;
 import org.jspecify.annotations.Nullable;
 
@@ -13,8 +15,8 @@ import java.util.Set;
  * @param secret        optional {@code whsec_} secret to use instead of a generated one (symmetric only)
  */
 public record CreateSubscriptionRequestBody(
-        @URL String url,
-        String name,
+        @NotBlank @Size(max = 2048) @URL(regexp = "^https?://.*", message = "must be a valid http(s) URL") String url,
+        @NotBlank @Size(max = 255) String name,
         @Nullable Set<String> eventTypes,
         @Nullable SignatureTypeValue signatureType,
         @Pattern(regexp = "^whsec_[A-Za-z0-9+/]+={0,2}$", message = "must be a Standard Webhooks secret (whsec_<base64>)")

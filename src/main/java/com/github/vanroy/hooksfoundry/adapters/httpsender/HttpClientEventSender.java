@@ -1,8 +1,10 @@
 package com.github.vanroy.hooksfoundry.adapters.httpsender;
 
+import com.github.vanroy.hooksfoundry.domain.exceptions.InvalidDestinationException;
 import com.github.vanroy.hooksfoundry.domain.exceptions.NonRetryableDeliveryException;
 import com.github.vanroy.hooksfoundry.domain.exceptions.RetryableDeliveryException;
 import com.github.vanroy.hooksfoundry.domain.models.Event;
+import com.github.vanroy.hooksfoundry.domain.ports.DestinationPolicy;
 import com.github.vanroy.hooksfoundry.domain.ports.EventSender;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -23,7 +25,7 @@ import java.time.format.DateTimeParseException;
 /**
  * Sends webhooks with the Standard Webhooks headers and classifies failures:
  * transient ones (no response, timeout, 5xx, 408, 425, 429) are retryable, anything else
- * that is not a 2xx (other 4xx, redirects, invalid URL) is permanent.
+ * that is not a 2xx (other 4xx, redirects, invalid or blocked URL) is permanent.
  */
 @Slf4j
 @Service
@@ -36,9 +38,16 @@ public class HttpClientEventSender implements EventSender {
     static final String HEADER_EVENT_TYPE = "X-HookFoundry-Event";
 
     private final RestClient restClient;
+    private final DestinationPolicy destinationPolicy;
 
     @Override
     public int send(Event event) {
+        try {
+            // Checked on every attempt: the host may resolve to another address since the subscription was saved
+            destinationPolicy.check(event.getDestination());
+        } catch (InvalidDestinationException e) {
+            throw new NonRetryableDeliveryException(String.valueOf(e.getMessage()), null, e);
+        }
         HttpStatusCode status;
         Duration retryAfter;
         try {

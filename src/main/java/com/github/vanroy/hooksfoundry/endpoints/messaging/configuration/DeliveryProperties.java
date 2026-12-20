@@ -5,6 +5,8 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -28,6 +30,24 @@ public class DeliveryProperties {
     public static class Http {
         Duration connectTimeout = Duration.ofSeconds(5);
         Duration readTimeout = Duration.ofSeconds(15);
+        Destinations destinations = new Destinations();
+    }
+
+    /**
+     * SSRF protection: which URLs subscriptions may point at. Checked when a subscription is saved
+     * and before every attempt.
+     */
+    @Data
+    public static class Destinations {
+        /**
+         * Allow loopback, private (RFC 1918, IPv6 ULA), link-local (cloud metadata) and other
+         * non-public addresses. Off by default; turn on for development or trusted internal receivers.
+         */
+        boolean allowPrivateNetworks = false;
+        /** Host names allowed whatever they resolve to, e.g. an internal receiver ({@code receiver.internal}). */
+        List<String> allowedHosts = new ArrayList<>();
+        /** Reject {@code http://} URLs. */
+        boolean requireHttps = false;
     }
 
     @Data

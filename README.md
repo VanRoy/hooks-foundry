@@ -5,6 +5,12 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/vanroy/hooks-foundry/actions/workflows/image.yml"><img src="https://github.com/vanroy/hooks-foundry/actions/workflows/image.yml/badge.svg" alt="Build"></a>
+  <a href="https://vanroy.github.io/hooks-foundry/"><img src="https://img.shields.io/badge/docs-antora-bc483a" alt="Documentation"></a>
+  <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a>
+</p>
+
+<p align="center">
   <img src="docs/modules/ROOT/images/banner.png" alt="Hooks Foundry">
 </p>
 
@@ -18,7 +24,7 @@
   <a href="#install">Install</a> •
   <a href="#development">Development</a> •
   <a href="#releases">Releases</a> •
-  <a href="#contributing">Contributing</a>
+  <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
 ---
@@ -29,6 +35,8 @@
   EventBridge, SNS, S3 or Pipes, with no Kafka needed (any JSON; CloudEvents, EventBridge and SNS envelopes understood).
 - **Declarative rules**: YAML files decide which events become webhooks, the tenant that owns them,
   the event type, and the payload (JSON templates). See [the rules guide](https://vanroy.github.io/hooks-foundry/hooks-foundry/rules/index.html).
+- **REST API and admin console** to manage subscriptions, browse deliveries and replay them
+  ([OpenAPI](https://vanroy.github.io/hooks-foundry/hooks-foundry/api.html)).
 - **Subscriptions** per tenant and event type, with [Standard Webhooks](https://www.standardwebhooks.com/) signatures:
   symmetric (`whsec_`, `v1`) or asymmetric (Ed25519 `whpk_`, `v2a`).
 - **Reliable delivery**: webhooks sent as events are consumed; non-blocking retries (exponential backoff, jitter,
@@ -72,60 +80,24 @@ npm ci && npm run docs                   # documentation site (Antora) in build/
 ```
 
 `bootRun` uses the quickstart rules (`examples/quickstart/config/rules`); set `HOOKS_FOUNDRY_RULES_LOCATIONS` to use others.
+It also lets webhooks reach local receivers, which production setups block (SSRF protection).
+
+## Security
+
+The REST API and the admin console have **no authentication** yet: keep them on a private network or behind an
+authenticating proxy. Outbound webhooks only reach public addresses by default. See [SECURITY.md](SECURITY.md) and
+[Security](https://vanroy.github.io/hooks-foundry/hooks-foundry/operations.html#security) to report a vulnerability or
+harden a deployment.
 
 ## Releases
 
-### Changelog
-
-No version has been released yet.
-
-#### Unreleased
-- Kafka connectors with partition-level consumer concurrency.
-- Amazon SQS connectors (AWS SDK v2) with input formats `raw`, `sns`, `eventbridge` and `cloudevents`:
-  no Kafka needed. Retries hide the message (visibility timeout, extended while processing); redrive policy as safety net.
-- Webhooks delivered while the input message is consumed, in parallel for a fan-out; on a retry, only the
-  deliveries not yet finished are attempted again. Kafka connectors retry failed deliveries through retry topics
-  (exponential backoff, per-message jitter, `Retry-After`); there is no deliveries topic nor dead-letter topic anymore.
-- Amazon MSK IAM authentication (`aws-msk-iam-auth`).
-- Delivery log: one row per event and subscription, with attempt count, status, last HTTP status and error.
-- Replay of failed or dead-lettered deliveries.
-- Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`) with symmetric
-  (`whsec_`, `v1`) and asymmetric (Ed25519 `whsk_`/`whpk_`, `v2a`) signing keys.
-- Rule files loaded from configurable locations (`hooks-foundry.rules.locations`, globs, several rules per file),
-  validated at startup. Rules now require a unique `id`, from which event ids are derived.
-- Template placeholders render JSON values; `<hf.event.type>` and `<hf.event>` predefined variables.
-- Native Docker image (GraalVM, distroless, amd64/arm64) and Antora documentation.
-
-### GitHub releases
-[View releases on GitHub](https://github.com/vanroy/hooks-foundry/releases)
+Images are published to `ghcr.io/vanroy/hooks-foundry` (`:latest` and `:X.Y.Z` for releases, `:edge` for `main`).
+See the [changelog](CHANGELOG.md) and the [GitHub releases](https://github.com/vanroy/hooks-foundry/releases).
 
 ## Contributing
 
-### Code contribution guidelines
-1. Fork the repository
-2. Create your feature branch
-3. Commit your changes
-4. Push to the branch
-5. Open a pull request
+Contributions are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md).
 
-### Pull request template
-```markdown
-## Description
+## License
 
-<!-- Describe your changes -->
-
-## Checklist
-- [ ] Code compiles
-- [ ] Tests pass
-- [ ] Documentation updated
-```
-
-### Issue reporting process
-1. Search existing issues
-2. Create a new issue with reproduction steps
-3. Include environment details
-
-### Community standards
-- Be respectful
-- Provide clear documentation
-- Follow coding conventions
+[MIT](LICENSE.md)

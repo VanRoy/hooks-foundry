@@ -1,0 +1,44 @@
+= REST API reference
+:description: The Hooks Foundry REST API: subscriptions, delivery log and replay, described with OpenAPI.
+
+The REST API manages the subscriptions of each tenant and their delivery log.
+Every route starts with `/tenants/\{tenantId}`, and resources of another tenant answer `404`.
+
+* OpenAPI 3.1 description: xref:attachment$openapi.yaml[openapi.yaml], to generate clients or import into an API tool
+  such as Swagger UI, Postman or Bruno.
+  It is generated from the code of each version.
+
+WARNING: The API and the admin console have *no authentication*.
+Expose them only to trusted clients: keep them on a private network, or put an authenticating proxy in front of them.
+See xref:operations.adoc#security[Security].
+
+== Conventions
+
+* JSON properties are in `snake_case`.
+* Lists are paginated with `page` (0-based) and `size` (20 by default, at most 100), newest first.
+  The response holds `items`, `page`, `size` and `has_more`.
+* Errors are https://www.rfc-editor.org/rfc/rfc9457[problem details] (`application/problem+json`).
+  `400` for invalid input, `404` for a missing resource, `409` for a request that conflicts with the resource's state.
+* Secrets are returned *once*, by the creation and `rotate-key` calls.
+  Reading a subscription never returns its secret.
+
+== Endpoints
+
+[cols="1,3,3"]
+|===
+|Method |Path |Purpose
+
+|`GET` |`/tenants/\{tenantId}/subscriptions` |List subscriptions (`status` filter).
+|`POST` |`/tenants/\{tenantId}/subscriptions` |Create a subscription; returns its signing key.
+|`GET` |`/tenants/\{tenantId}/subscriptions/\{id}` |Read a subscription.
+|`PUT` |`/tenants/\{tenantId}/subscriptions/\{id}` |Replace its name, URL and event types.
+|`DELETE` |`/tenants/\{tenantId}/subscriptions/\{id}` |Delete it; the delivery history is kept.
+|`PUT` |`/tenants/\{tenantId}/subscriptions/\{id}/status` |Enable, pause or disable it.
+|`POST` |`/tenants/\{tenantId}/subscriptions/\{id}/rotate-key` |Generate a new signing key.
+|`POST` |`/tenants/\{tenantId}/subscriptions/\{id}/test` |Send a test webhook now.
+|`GET` |`/tenants/\{tenantId}/subscriptions/\{id}/deliveries` |List deliveries (`status`, `event_type` filters).
+|`GET` |`/tenants/\{tenantId}/subscriptions/\{id}/deliveries/\{deliveryId}` |Read a delivery with its payload.
+|`POST` |`/tenants/\{tenantId}/subscriptions/\{id}/deliveries/\{deliveryId}/replay` |Send a delivery again.
+|===
+
+See xref:subscriptions.adoc[] and xref:operations.adoc#replay[Delivery log and replay] for examples.

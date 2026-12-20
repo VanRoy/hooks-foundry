@@ -1,0 +1,14 @@
+{
+  "id": "9aeb0fdf-c01e-0131-0922-9eb54906e209",
+  "topic": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/shop/providers/Microsoft.EventGrid/topics/orders",
+  "subject": "orders/ORD-1001",
+  "eventType": "Shop.OrderCreated",
+  "eventTime": "2026-12-20T10:00:00Z",
+  "dataVersion": "1",
+  "metadataVersion": "1",
+  "data": {
+    "orderId": "ORD-1001",
+    "customerId": "acme",
+    "total": 42.5
+  }
+}

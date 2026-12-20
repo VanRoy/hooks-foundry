@@ -4,14 +4,15 @@ import net.ltgt.gradle.errorprone.CheckSeverity
 
 plugins {
 	java
-	id("org.springframework.boot") version "4.2.0"
-	id("org.graalvm.buildtools.native") version "1.1.20"
-	id("net.ltgt.errorprone") version "5.0.0"
+	id("org.springframework.boot") version "4.2.1"
+	id("org.graalvm.buildtools.native") version "1.1.21"
+	id("net.ltgt.errorprone") version "5.2.0"
 	id("gg.jte.gradle") version "3.2.5"
 }
 
 group = "com.github.vanroy"
-version = "0.0.1-SNAPSHOT"
+// Release builds pass the tag's version (-PreleaseVersion=1.2.3, see Dockerfile); everything else is a snapshot
+version = providers.gradleProperty("releaseVersion").getOrElse("0.1.0-SNAPSHOT")
 
 java {
 	toolchain {
@@ -29,11 +30,13 @@ configurations.all {
 	exclude(group = "software.amazon.awssdk", module = "apache-client")
 	exclude(group = "software.amazon.awssdk", module = "apache5-client")
 	exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+	// Same for the Azure SDK: the JDK HttpClient (azure-core-http-jdk-httpclient) instead of Netty
+	exclude(group = "com.azure", module = "azure-core-http-netty")
 }
 
 dependencies {
 
-	errorprone("com.google.errorprone:error_prone_core:2.53.0")
+	errorprone("com.google.errorprone:error_prone_core:2.54.0")
 	errorprone("com.uber.nullaway:nullaway:0.14.4")
 
 	compileOnly(platform(SpringBootPlugin.BOM_COORDINATES))
@@ -56,12 +59,21 @@ dependencies {
 	// Amazon MSK: IAM authentication of the Kafka clients (sasl.mechanism=AWS_MSK_IAM)
 	runtimeOnly("software.amazon.msk:aws-msk-iam-auth:2.4.1")
 
+	// Azure Service Bus and Storage Queue connectors, Entra ID (managed / workload identity) for them and
+	// Event Hubs (Kafka OAUTHBEARER), passwordless PostgreSQL (JDBC authentication plugin)
+	implementation(platform("com.azure:azure-sdk-bom:1.3.10"))
+	implementation("com.azure:azure-messaging-servicebus")
+	implementation("com.azure:azure-storage-queue")
+	implementation("com.azure:azure-identity")
+	implementation("com.azure:azure-core-http-jdk-httpclient")
+	runtimeOnly("com.azure:azure-identity-extensions")
+
 	// Admin console: server-rendered JTE templates (compiled at build time) + htmx
 	implementation("gg.jte:jte:3.2.5")
 	implementation("gg.jte:jte-spring-boot-starter-4:3.2.5")
 	jteGenerate("gg.jte:jte-native-resources:3.2.5")
 	implementation("org.webjars:webjars-locator-lite")
-	implementation("org.webjars.npm:htmx.org:2.0.11")
+	implementation("org.webjars.npm:htmx.org:4.0.2")
 
 //	implementation("io.cloudevents:cloudevents-spring:4.0.1")
 //	implementation("io.cloudevents:cloudevents-kafka:4.0.1")
@@ -80,7 +92,10 @@ dependencies {
 	testImplementation("org.springframework.boot:spring-boot-docker-compose")
 	testImplementation("org.springframework.kafka:spring-kafka-test")
 	testImplementation("org.assertj:assertj-db:3.0.2")
-	testImplementation("org.wiremock:wiremock:3.13.2")
+	// Generates the published OpenAPI description from the controllers (OpenApiSpecIT). Test-only: its runtime
+	// generation is broken in the native image (swagger-core's Jackson mix-ins are not applied)
+	testImplementation("org.springdoc:springdoc-openapi-starter-webmvc-api:3.3.0")
+	testImplementation("org.wiremock:wiremock:3.13.3")
 	// Producers of the SQS connector tests: SNS topics and EventBridge rules targeting queues
 	testImplementation("software.amazon.awssdk:sns")
 	testImplementation("software.amazon.awssdk:eventbridge")
@@ -108,10 +123,20 @@ graalvmNative {
 	}
 }
 
+springBoot {
+	// Version shown by /actuator/info; no build time, so unchanged sources keep their build cached
+	buildInfo {
+		excludes = setOf("time")
+	}
+}
+
 tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
 	// The application ships no rules: run with the quickstart ones unless HOOKS_FOUNDRY_RULES_LOCATIONS is set
 	environment("HOOKS_FOUNDRY_RULES_LOCATIONS",
 		System.getenv("HOOKS_FOUNDRY_RULES_LOCATIONS") ?: "file:examples/quickstart/config/rules/*.yaml")
+	// Local development: let webhooks reach receivers on localhost (blocked by default, SSRF protection)
+	environment("HOOKS_FOUNDRY_DELIVERY_HTTP_DESTINATIONS_ALLOW_PRIVATE_NETWORKS",
+		System.getenv("HOOKS_FOUNDRY_DELIVERY_HTTP_DESTINATIONS_ALLOW_PRIVATE_NETWORKS") ?: "true")
 }
 
 tasks.withType<Test> {
@@ -121,6 +146,9 @@ tasks.withType<Test> {
 	systemProperty("aws.accessKeyId", "test")
 	systemProperty("aws.secretAccessKey", "test")
 	systemProperty("aws.region", "us-east-1")
+	// Azurite (Node.js) closes idle connections after 5s: drop them sooner on the client side, or a request
+	// sent on a connection being closed can hang until the response timeout (Storage queue connector tests)
+	systemProperty("jdk.httpclient.keepalive.timeout", "3")
 }
 
 tasks.withType<JavaCompile>().configureEach {

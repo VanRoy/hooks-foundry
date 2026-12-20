@@ -30,6 +30,7 @@ public final class InputDecoder {
             case SNS -> decodeSns(body);
             case EVENTBRIDGE -> decodeEventBridge(body);
             case CLOUDEVENTS -> decodeCloudEvent(body);
+            case EVENTGRID -> decodeEventGrid(body);
         };
     }
 
@@ -65,6 +66,18 @@ public final class InputDecoder {
         }
         // CloudEvents ids are unique per source only
         return new DecodedInput(body, source + "/" + id);
+    }
+
+    private static DecodedInput decodeEventGrid(byte[] body) {
+        JsonNode json = parse(body, "Event Grid event");
+        String id = text(json, "id");
+        if (id == null || text(json, "eventType") == null || text(json, "subject") == null || !json.has("data")) {
+            throw new UnprocessableInputException(
+                    "Not an Event Grid event (id, eventType, subject and data are required)", null);
+        }
+        // Event Grid ids are unique per topic only; the topic is missing on events published to a domain topic's input
+        String topic = text(json, "topic");
+        return new DecodedInput(body, topic == null ? id : topic + "/" + id);
     }
 
     private static JsonNode parse(byte[] body, String what) {

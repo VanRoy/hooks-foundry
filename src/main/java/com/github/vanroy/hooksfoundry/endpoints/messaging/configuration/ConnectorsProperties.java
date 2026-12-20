@@ -23,6 +23,8 @@ public class ConnectorsProperties {
 
     List<Kafka> kafka = Collections.emptyList();
     List<Sqs> sqs = Collections.emptyList();
+    List<ServiceBus> serviceBus = Collections.emptyList();
+    List<StorageQueue> storageQueue = Collections.emptyList();
 
     @Data
     public static class Kafka {
@@ -83,7 +85,7 @@ public class ConnectorsProperties {
         int maxMessages = 10;
         /** Long-polling wait, at most 20s. */
         Duration waitTime = Duration.ofSeconds(20);
-        /** Visibility of a message being processed; extended every half period until processing ends. */
+        /** Visibility of a message being processed; extended every third of it until processing ends. */
         Duration visibilityTimeout = Duration.ofSeconds(60);
         /**
          * Optional queue receiving a copy of the messages that can never be processed (not JSON, wrong
@@ -105,5 +107,89 @@ public class ConnectorsProperties {
             }
             return queueUrl;
         }
+    }
+
+    /**
+     * An Azure Service Bus queue. Webhooks are delivered straight from its messages; failed deliveries
+     * are retried by scheduling a copy of the message for the retry delay, in the same transaction
+     * that completes the original. To consume a topic, forward one of its subscriptions to a queue.
+     */
+    @Data
+    public static class ServiceBus {
+        /** Required: identifies the connector, recorded with each delivery for replays. */
+        @Nullable String name;
+        /** Namespace, e.g. {@code my-namespace.servicebus.windows.net}, authenticated with Microsoft Entra ID. */
+        @Nullable String namespace;
+        /** Alternative to {@code namespace}: shared access signature connection string (or the emulator's). */
+        @Nullable String connectionString;
+        /** Required: the queue consumed, also receiving the retries and replays of its messages. */
+        @Nullable String queue;
+        /** Client id of the user-assigned managed identity (or workload identity) to authenticate with. */
+        @Nullable String managedIdentityClientId;
+        InputFormat format = InputFormat.RAW;
+        /** Messages processed at once. */
+        int concurrency = 8;
+        /** Messages fetched ahead of processing; 0 disables prefetching. */
+        int prefetch = 0;
+        /** The lock of a message being processed is renewed until it ends, at most this long. */
+        Duration maxLockRenewDuration = Duration.ofMinutes(10);
+
+        public String requireName() {
+            if (name == null || name.isBlank()) {
+                throw new IllegalStateException("hooks-foundry.connectors.service-bus[].name is required");
+            }
+            return name;
+        }
+
+        public String requireQueue() {
+            if (queue == null || queue.isBlank()) {
+                throw new IllegalStateException("hooks-foundry.connectors.service-bus[" + name + "].queue is required");
+            }
+            return queue;
+        }
+    }
+
+    /**
+     * An Azure Storage queue. Like SQS, failed deliveries are retried by hiding the message for the
+     * retry delay (visibility timeout, at most 7 days).
+     */
+    @Data
+    public static class StorageQueue {
+        /** Required: identifies the connector, recorded with each delivery for replays. */
+        @Nullable String name;
+        /** Queue URL, e.g. {@code https://account.queue.core.windows.net/orders}, authenticated with Microsoft Entra ID. */
+        @Nullable String queueUrl;
+        /** Alternative to {@code queueUrl}: storage account connection string (or Azurite's), with {@code queue}. */
+        @Nullable String connectionString;
+        /** Queue name, with {@code connectionString}. */
+        @Nullable String queue;
+        /** Client id of the user-assigned managed identity (or workload identity) to authenticate with. */
+        @Nullable String managedIdentityClientId;
+        InputFormat format = InputFormat.RAW;
+        /** How message bodies are encoded: Event Grid and Azure Functions write Base64. */
+        MessageEncoding messageEncoding = MessageEncoding.NONE;
+        /** Polling loops; each processes up to {@code maxMessages} messages at once. */
+        int concurrency = 4;
+        /** Messages per receive, 1 to 32. */
+        int maxMessages = 32;
+        /** Storage queues have no long polling: wait between empty receives, doubled up to {@code maxPollInterval}. */
+        Duration pollInterval = Duration.ofSeconds(1);
+        Duration maxPollInterval = Duration.ofSeconds(10);
+        /** Visibility of a message being processed; extended every third of it until processing ends. */
+        Duration visibilityTimeout = Duration.ofSeconds(60);
+        /**
+         * Queue (same account) receiving the messages that can never be processed, then deleted from the
+         * input queue. Defaults to {@code <queue>-poison}, the Azure Functions convention.
+         */
+        @Nullable String poisonQueue;
+
+        public String requireName() {
+            if (name == null || name.isBlank()) {
+                throw new IllegalStateException("hooks-foundry.connectors.storage-queue[].name is required");
+            }
+            return name;
+        }
+
+        public enum MessageEncoding { NONE, BASE64 }
     }
 }

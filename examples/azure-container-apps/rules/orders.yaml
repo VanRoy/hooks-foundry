@@ -1,0 +1,24 @@
+# Orders published to Event Grid (Event Grid schema), routed to the Service Bus queue by an event subscription
+id: order-created
+description: New orders, reshaped into a compact webhook payload
+
+pattern: |-
+  {
+    "eventType": ["Shop.OrderCreated"],
+    "subject": [{"prefix": "orders/"}]
+  }
+
+eventType: order.created
+
+tenantIdPath: $.data.customerId
+
+transformer:
+  variables:
+    order_id: $.data.orderId
+    total: $.data.total
+  template: |-
+    {
+      "type": "order.created",
+      "order_id": <order_id>,
+      "total": <total>
+    }

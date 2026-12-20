@@ -1,0 +1,37 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: Steps, sample event, rule file and subscription. Remove secrets.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Image tag or commit (e.g. ghcr.io/vanroy/hooks-foundry:0.1.0).
+    validations:
+      required: true
+  - type: dropdown
+    id: connectors
+    attributes:
+      label: Input connectors
+      multiple: true
+      options: [Kafka, Amazon MSK, Amazon SQS, None]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant log lines. Remove secrets and personal data.
+      render: text

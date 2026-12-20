@@ -4,6 +4,7 @@
 ** xref:installation/docker.adoc[Docker]
 ** xref:installation/kubernetes.adoc[Kubernetes]
 * xref:aws.adoc[AWS integration]
+* xref:azure.adoc[Azure integration]
 * xref:configuration.adoc[Configuration reference]
 * Rules
 ** xref:rules/index.adoc[How rules work]
@@ -11,4 +12,5 @@
 ** xref:rules/patterns.adoc[Matching patterns]
 ** xref:rules/examples.adoc[Examples]
 * xref:subscriptions.adoc[Subscriptions and signatures]
+* xref:api.adoc[REST API reference]
 * xref:operations.adoc[Operations]

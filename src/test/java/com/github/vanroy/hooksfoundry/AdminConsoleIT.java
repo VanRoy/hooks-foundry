@@ -47,7 +47,7 @@ class AdminConsoleIT extends AbstractIntegrationTest {
                 .expectHeader().value("HX-Push-Url", url -> assertThat(url).startsWith("/ui/subscriptions/"))
                 .returnResult(String.class).getResponseBody();
 
-        assertThat(html).contains("Subscription created", "orders-sync", "hx-history=\"false\"").containsPattern("whsec_[A-Za-z0-9+/]+");
+        assertThat(html).contains("Subscription created", "orders-sync", "<dialog data-open").containsPattern("whsec_[A-Za-z0-9+/]+");
         assertThatTable("subscription").hasNumberOfRows(1)
                 .row()
                 .value("tenant_id").isEqualTo("acme")

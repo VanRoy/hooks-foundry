@@ -5,7 +5,7 @@ name: hooks-foundry-quickstart
 
 services:
   postgres:
-    image: 'postgres:17'
+    image: 'postgres:18'
     environment:
       POSTGRES_DB: hooks
       POSTGRES_USER: hooks
@@ -17,7 +17,7 @@ services:
 
   kafka:
     # The JVM image ships the Kafka CLI tools, used below to publish sample events
-    image: 'apache/kafka:3.9.0'
+    image: 'apache/kafka:4.4.0'
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -40,7 +40,7 @@ services:
 
   # Sample webhook endpoint: records every request (GET http://localhost:8888/__admin/requests)
   receiver:
-    image: 'wiremock/wiremock:3.13.2'
+    image: 'wiremock/wiremock:3.13.3'
     ports:
       - '8888:8080'
 

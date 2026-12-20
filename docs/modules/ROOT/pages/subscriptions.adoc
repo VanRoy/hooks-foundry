@@ -24,9 +24,10 @@ curl -X POST https://hooks.example.internal/tenants/acme/subscriptions \
 
 |`url`
 |Endpoint that receives the webhooks. *Required.*
+It must be a public address unless configured otherwise: see xref:configuration.adoc#destinations[Allowed destinations].
 
 |`name`
-|Display name.
+|Display name. *Required.*
 
 |`event_types`
 |Event types to receive, as produced by the rules (`eventType` / `eventTypePath`).
@@ -51,7 +52,35 @@ Share it with them securely:
 For an asymmetric subscription, the response holds a `public_key` (`whpk_...`) and an `endpoint_id` instead of a secret.
 The private key never leaves Hooks Foundry.
 
-Subscriptions can also be managed in the admin console (`/ui`): edit, disable or enable, rotate the key, delete.
+== Manage subscriptions
+
+Every route is scoped to the tenant: a subscription of another tenant answers `404`.
+The full description is in the xref:api.adoc[API reference].
+
+[source,shell]
+----
+T=https://hooks.example.internal/tenants/acme/subscriptions
+
+curl "$T?status=enabled&page=0&size=20"        # list, newest first
+curl "$T/<id>"                                 # read (never returns the secret)
+curl -X PUT "$T/<id>" -H 'Content-Type: application/json' \
+  -d '{"name": "ACME production", "url": "https://acme.example.com/webhooks", "event_types": ["order.created"]}'
+curl -X PUT "$T/<id>/status" -H 'Content-Type: application/json' -d '{"status": "paused"}'
+curl -X POST "$T/<id>/rotate-key"              # new key, returned once
+curl -X POST "$T/<id>/test"                    # send a signed test webhook now
+curl -X DELETE "$T/<id>"
+----
+
+`status`:: `enabled` subscriptions receive webhooks.
+Deliveries for `paused` or `disabled` subscriptions are discarded, not queued.
+`rotate-key`:: Generates a key of the same type and returns it like the creation does.
+The previous key keeps signing webhooks for a grace period, so the subscriber can switch over without rejecting any.
+`test`:: Sends a `hooks-foundry.test` webhook once, signed like any other, and answers with the outcome
+(`delivered`, `http_status`, `error`).
+It is recorded in the delivery log and never retried.
+`DELETE`:: The delivery history is kept; deliveries still in flight are dropped.
+
+Subscriptions can also be managed in the admin console (`/ui`).
 
 == What the subscriber receives
 

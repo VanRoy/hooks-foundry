@@ -27,6 +27,7 @@ class DocumentedRulesTest {
 
     private static final Path PAGES = Path.of("docs/modules/ROOT/pages/rules");
     private static final Path QUICKSTART = Path.of("examples/quickstart");
+    private static final Path AZURE_CONTAINER_APPS = Path.of("examples/azure-container-apps");
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @TempDir
@@ -45,6 +46,20 @@ class DocumentedRulesTest {
         assertThat(JSON.readTree(matched.getFirst().transformPayload())).isEqualTo(JSON.readTree("""
                 {"type": "order.created", "order_id": "ORD-1001", "total": 42.5,
                  "items": [{"sku": "PASTA-500", "quantity": 2}]}
+                """));
+    }
+
+    @Test
+    void azureContainerAppsRulesMatchAnEventGridEvent() throws IOException {
+        Collection<Rule> rules = load("file:" + AZURE_CONTAINER_APPS.toAbsolutePath() + "/rules/*.yaml");
+        InputEvent event = InputEvent.of(Files.readAllBytes(AZURE_CONTAINER_APPS.resolve("order-created.json")));
+
+        List<MatchedRule> matched = List.copyOf(new RuleMatcher(rules).evaluate(event));
+
+        assertThat(matched).hasSize(1);
+        assertThat(matched.getFirst().getTenantId()).isEqualTo("acme");
+        assertThat(JSON.readTree(matched.getFirst().transformPayload())).isEqualTo(JSON.readTree("""
+                {"type": "order.created", "order_id": "ORD-1001", "total": 42.5}
                 """));
     }
 

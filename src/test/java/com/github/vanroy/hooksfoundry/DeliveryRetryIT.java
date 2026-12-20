@@ -243,7 +243,7 @@ class DeliveryRetryIT extends AbstractIntegrationTest {
         UUID logId = (UUID) logOf(subscription).get("id");
 
         restTestClient.post()
-                .uri("/api/webhook-events/replay/{subscriptionId}/{webhookId}", subscription, logId)
+                .uri("/tenants/{tenantId}/subscriptions/{subscriptionId}/deliveries/{deliveryId}/replay", tenant, subscription, logId)
                 .exchange()
                 .expectStatus().isEqualTo(HttpStatus.ACCEPTED);
 

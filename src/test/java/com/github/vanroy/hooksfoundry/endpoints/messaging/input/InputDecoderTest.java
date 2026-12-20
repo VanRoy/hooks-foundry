@@ -50,7 +50,28 @@ class InputDecoderTest {
     }
 
     @Test
+    void eventGridKeepsTheEnvelopeAndScopesItsIdByTopic() {
+        String event = """
+                {"id": "g-1", "topic": "/subscriptions/s/resourceGroups/rg/providers/Microsoft.EventGrid/topics/shop",
+                 "subject": "orders/42", "eventType": "order.created", "eventTime": "2026-12-20T10:00:00Z",
+                 "data": {"a": 1}, "dataVersion": "1", "metadataVersion": "1"}""";
+        DecodedInput decoded = InputDecoder.decode(InputFormat.EVENTGRID, bytes(event));
+        assertThat(text(decoded)).isEqualTo(event);
+        assertThat(decoded.nativeId())
+                .isEqualTo("/subscriptions/s/resourceGroups/rg/providers/Microsoft.EventGrid/topics/shop/g-1");
+    }
+
+    @Test
+    void eventGridWithoutTopicUsesItsId() {
+        DecodedInput decoded = InputDecoder.decode(InputFormat.EVENTGRID, bytes("""
+                {"id": "g-1", "subject": "orders/42", "eventType": "order.created", "data": null}"""));
+        assertThat(decoded.nativeId()).isEqualTo("g-1");
+    }
+
+    @Test
     void rejectsMessagesNotMatchingTheFormat() {
+        assertThatThrownBy(() -> InputDecoder.decode(InputFormat.EVENTGRID, bytes("{\"id\":\"1\",\"eventType\":\"x\"}")))
+                .isInstanceOf(UnprocessableInputException.class);
         assertThatThrownBy(() -> InputDecoder.decode(InputFormat.EVENTBRIDGE, bytes("{\"type\":\"x\"}")))
                 .isInstanceOf(UnprocessableInputException.class);
         assertThatThrownBy(() -> InputDecoder.decode(InputFormat.CLOUDEVENTS, bytes("{\"id\":\"1\",\"source\":\"s\"}")))

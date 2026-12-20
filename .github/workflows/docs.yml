@@ -5,9 +5,9 @@ name: Docs
 on:
   push:
     branches: [main]
-    paths: ['docs/**', 'examples/**', 'antora-playbook.yml', 'package*.json', '.github/workflows/docs.yml']
+    paths: ['docs/**', 'examples/**', 'antora-playbook.yml', 'src/main/resources/static/css/tokens.css', 'src/main/resources/static/img/logo.svg', 'package*.json', '.github/workflows/docs.yml']
   pull_request:
-    paths: ['docs/**', 'examples/**', 'antora-playbook.yml', 'package*.json', '.github/workflows/docs.yml']
+    paths: ['docs/**', 'examples/**', 'antora-playbook.yml', 'src/main/resources/static/css/tokens.css', 'src/main/resources/static/img/logo.svg', 'package*.json', '.github/workflows/docs.yml']
   workflow_dispatch:
 
 concurrency:
@@ -18,15 +18,15 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       # Fails on any warning (broken xref, missing include): see runtime.log.failure_level in the playbook
       - run: npm run docs
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: build/site
 
@@ -42,4 +42,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

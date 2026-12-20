@@ -1,0 +1,194 @@
+= Azure integration
+:description: Receive events from Azure Event Grid, Service Bus, Storage queues or Event Hubs, with managed identities and no Kafka cluster.
+
+On Azure, Hooks Foundry consumes a *Service Bus queue* or a *Storage queue*, which your producers or Event Grid subscriptions feed.
+The queue buffers the events while Hooks Foundry is down or slow, retries failed deliveries, and gives you a dead-letter queue.
+No Kafka cluster is needed: webhooks are delivered straight from the queue messages.
+Event Hubs works too, through its Kafka endpoint.
+
+[source,text]
+----
+ Event Grid subscription ──┐
+ Service Bus producers ────┼──► Service Bus queue ──► Hooks Foundry ──► webhooks
+ Topic subscription ───────┘    (dead-letter subqueue)
+   (auto-forward)
+
+ Event Grid subscription ─────► Storage queue ──────► Hooks Foundry ──► webhooks
+                                (<queue>-poison)
+----
+
+All Azure clients authenticate with *Microsoft Entra ID* through the Azure Identity default chain:
+workload identity on AKS, managed identity on Container Apps, App Service and VMs, environment variables (`AZURE_CLIENT_ID`, ...), or your Azure CLI login on a workstation.
+For a user-assigned identity, set the connector's `managed-identity-client-id`.
+Connection strings are accepted as well, mainly for the emulators.
+
+== Which queue?
+
+[cols="1,2,2"]
+|===
+| |Service Bus queue |Storage queue
+
+|Retry mechanism
+|A copy of the message is scheduled for the retry delay, in the same transaction that completes the original.
+|The message is hidden for the retry delay (visibility timeout, at most 7 days), like SQS.
+
+|Dead letters
+|Native dead-letter subqueue, with the reason.
+|Moved to `<queue>-poison` by Hooks Foundry.
+
+|Message size
+|256 KB (Standard), up to 100 MB (Premium)
+|64 KB
+
+|Cost
+|Standard tier or higher (Basic has no transactions)
+|Cheapest
+|===
+
+Prefer Service Bus. Storage queues fit small, low-volume setups.
+
+== How messages are processed
+
+A message is the unit of work:
+
+. Hooks Foundry receives it, matches the rules, and posts the webhooks of its fan-out in parallel.
+  Meanwhile, its lock (Service Bus) or visibility (Storage queue) is renewed, so no other consumer receives it.
+. When every delivery succeeded, or failed permanently, the message is completed (deleted).
+. When some deliveries must be retried, the message comes back after the retry delay, with exponential backoff, jitter and `Retry-After`.
+  Only those deliveries are attempted again: the subscribers already served don't get the webhook twice.
+. After `hooks-foundry.delivery.retry.max-attempts` attempts, the remaining deliveries are dead-lettered in the delivery log, and the message is completed.
+  They can be xref:operations.adoc#replay[replayed]: the replay is sent to the same queue.
+
+A message that can never be processed (not JSON, wrong envelope) goes to the dead-letter subqueue or the poison queue right away.
+
+== Event Grid
+
+Create an event subscription whose endpoint is the Service Bus queue (or the Storage queue), and set the connector's `format`:
+
+* `eventgrid` for the Event Grid event schema: rules match the whole event (`eventType`, `subject`, `data`, ...);
+* `cloudevents` for the CloudEvents 1.0 schema.
+
+[source,yaml]
+----
+# hooks-foundry rule
+id: order-created
+pattern: |-
+  {
+    "eventType": ["Shop.OrderCreated"],
+    "subject": [{"prefix": "orders/"}]
+  }
+eventType: order.created
+tenantIdPath: $.data.customerId
+----
+
+The event `id` (scoped by its `topic`) is stable across redeliveries: it becomes the source of the `webhook-id`, so a duplicated message never produces a second webhook.
+Event Grid writes Base64 messages to Storage queues: set `message-encoding: base64` on such connectors.
+
+== Service Bus
+
+[source,shell]
+----
+az servicebus queue create --resource-group shop --namespace-name shop-bus --name hooks-foundry-orders \
+  --lock-duration PT1M --max-delivery-count 10 --default-message-time-to-live P4D
+----
+
+* *Lock duration*: Hooks Foundry renews the lock while a message is processed (up to `max-lock-renew-duration`), so the default minute is fine.
+* *Max delivery count*: only counts failures unrelated to deliveries (database down, ...), since every retry is a new message. The default 10 is fine.
+* *Time to live*: longer than the longest retry delay (1 hour, +30% jitter, by default). Hooks Foundry warns at startup when it isn't, if it can read the queue.
+* *Sessions* are not supported. Startup fails on a session-enabled queue.
+* *Topics*: Hooks Foundry consumes queues only, as a retry must reach this consumer alone.
+  To consume a topic, create a subscription that auto-forwards to a queue (`--forward-to`).
+* *Duplicate detection* can stay on: retries are sent with a new message id.
+
+Role assignments on the queue: *Azure Service Bus Data Receiver* and *Azure Service Bus Data Sender* (retries and replays).
+The startup check of the queue needs Manage rights; without them, it is skipped. It is skipped by the native image too, which lacks the metadata of the Service Bus administration client.
+
+== Storage queues
+
+[source,shell]
+----
+az storage queue create --account-name shopevents --name hooks-foundry-orders --auth-mode login
+az storage queue create --account-name shopevents --name hooks-foundry-orders-poison --auth-mode login
+----
+
+Role assignments on the storage account (or both queues): *Storage Queue Data Message Processor* and *Storage Queue Data Message Sender*.
+
+Storage queues have no long polling: when the queue is empty, Hooks Foundry polls every `poll-interval`, doubled up to `max-poll-interval`.
+A message received more than `retry.max-attempts` + 10 times (failures unrelated to deliveries) is moved to the poison queue.
+Replays are refused for deliveries too large for a 64 KB message.
+
+[#event-hubs]
+== Event Hubs
+
+Event Hubs (Standard tier or higher) speaks the Kafka protocol: use a xref:configuration.adoc#kafka-connectors[Kafka connector].
+Authenticate with Entra ID through the bundled login callback handler, on the connector and, for the retry topics, on `hooks-foundry.delivery.kafka`:
+
+[source,yaml]
+----
+hooks-foundry:
+  connectors:
+    kafka:
+      - name: main
+        servers: shop-hubs.servicebus.windows.net:9093
+        topics: [orders]
+        properties: &entra-id
+          security.protocol: SASL_SSL
+          sasl.mechanism: OAUTHBEARER
+          sasl.jaas.config: org.apache.kafka.common.security.oauthbearer.OAuthBearerLoginModule required;
+          sasl.login.callback.handler.class: com.github.vanroy.hooksfoundry.endpoints.messaging.azure.AzureOAuthBearerLoginCallbackHandler
+  delivery:
+    kafka:
+      servers: shop-hubs.servicebus.windows.net:9093
+      properties: *entra-id
+----
+
+For a user-assigned identity, add its client id to the JAAS configuration: `... OAuthBearerLoginModule required managedIdentityClientId="<client id>";`.
+With a connection string instead, use `sasl.mechanism: PLAIN` and
+`sasl.jaas.config: org.apache.kafka.common.security.plain.PlainLoginModule required username="$ConnectionString" password="<connection string>";`.
+
+Things to know:
+
+* *Event hubs per namespace*: the retry topics are event hubs, 10 with the default schedule, plus the ingest dead-letter topic.
+  A Standard namespace holds 10 event hubs in total: put the retry topics in their own namespace (`hooks-foundry.delivery.kafka.servers`), or use Premium.
+* Retry topics are created by Hooks Foundry: the identity needs *Azure Event Hubs Data Owner* on their namespace (or create them beforehand, and grant *Data Sender* and *Data Receiver*).
+  The input event hubs need *Azure Event Hubs Data Receiver*.
+* *Retention*: at most 7 days on Standard, enough for the default schedule.
+* `replication-factor` is ignored: Event Hubs replicates by itself.
+
+[#postgresql]
+== Passwordless PostgreSQL
+
+Azure Database for PostgreSQL (flexible server) accepts Entra ID tokens instead of passwords.
+The authentication plugin is bundled; enable it on the JDBC URL, and use the identity's name as the user (the database role created for it with `pgaadauth_create_principal`):
+
+[source,yaml]
+----
+spring:
+  datasource:
+    url: jdbc:postgresql://shop-db.postgres.database.azure.com:5432/hooks?sslmode=require&authenticationPluginClassName=com.azure.identity.extensions.jdbc.postgresql.AzurePostgresqlAuthenticationPlugin
+    username: hooks-foundry-identity
+----
+
+For a user-assigned identity, also set `AZURE_CLIENT_ID` (or `azure.clientId` on the JDBC URL).
+
+== Azure Container Apps
+
+`examples/azure-container-apps` deploys Hooks Foundry with Bicep: a Container Apps environment, a user-assigned identity, a Service Bus namespace and queue, a PostgreSQL flexible server with Entra ID authentication, the rules on an Azure Files share, and a KEDA scale rule on the queue length.
+
+[source,shell]
+----
+az group create --name hooks-foundry --location westeurope
+az deployment group create --resource-group hooks-foundry \
+  --template-file examples/azure-container-apps/main.bicep \
+  --parameters postgresAdminObjectId=$(az ad signed-in-user show --query id -o tsv) \
+               postgresAdminName=$(az ad signed-in-user show --query userPrincipalName -o tsv)
+----
+
+Then upload your rule files to the `rules` file share, create the database role of the identity (see the example's README) and restart the revision.
+
+== Local development
+
+The Service Bus and Storage queue integration tests run against the https://learn.microsoft.com/azure/service-bus-messaging/overview-emulator[Service Bus emulator] and https://learn.microsoft.com/azure/storage/common/storage-use-azurite[Azurite].
+Both are declared in `compose.yaml` under the `azure` profile, and started by the tests themselves: `docker compose --profile azure up -d`.
+The emulator's queues are declared in `docker/servicebus-emulator/Config.json`.
+It needs SQL Server, which runs emulated on Apple silicon: allow it about 2 GB of memory.

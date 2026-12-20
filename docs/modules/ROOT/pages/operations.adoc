@@ -65,14 +65,17 @@ Each delivery has one row in the delivery log, with its status, attempt count, l
 
 [source,shell]
 ----
-# All deliveries of a subscription
-curl localhost:8080/api/webhook-events/subscription/<subscription-id>
+# Deliveries of a subscription, newest first (page, size up to 100)
+curl localhost:8080/tenants/<tenant>/subscriptions/<subscription-id>/deliveries
 
-# Only the failed ones (PENDING, SUCCESS, RETRYING, FAILED, DEAD_LETTER, DISCARDED)
-curl 'localhost:8080/api/webhook-events/status/<subscription-id>?status=DEAD_LETTER'
+# Only some statuses (PENDING, SUCCESS, RETRYING, FAILED, DEAD_LETTER, DISCARDED; repeatable)
+curl 'localhost:8080/tenants/<tenant>/subscriptions/<subscription-id>/deliveries?status=DEAD_LETTER&status=FAILED'
 
-# Send a delivery again (id = the "id" of the log row)
-curl -X POST localhost:8080/api/webhook-events/replay/<subscription-id>/<id>
+# One delivery, with the body that was sent
+curl localhost:8080/tenants/<tenant>/subscriptions/<subscription-id>/deliveries/<delivery-id>
+
+# Send a delivery again (delivery-id = its "id")
+curl -X POST localhost:8080/tenants/<tenant>/subscriptions/<subscription-id>/deliveries/<delivery-id>/replay
 ----
 
 A replay re-queues the delivery with its original `webhook-id` and payload, on the transport of the connector it came from:
@@ -94,6 +97,47 @@ To reprocess them once the cause is fixed, publish them back to their original t
 
 SQS messages that can never be processed (invalid JSON, wrong envelope) are copied to the connector's `dlq-queue-url` with an `hf-error` attribute, then deleted.
 Without `dlq-queue-url`, and for messages failing for unexpected reasons, the queue's redrive policy moves them once they have been received `maxReceiveCount` times.
+
+[#security]
+== Security
+
+The REST API and the admin console have *no authentication* yet.
+Anyone who reaches port 8080 can create subscriptions, read delivery payloads and rotate keys, for every tenant.
+Hooks Foundry is meant to sit behind your own services:
+
+* Keep port 8080 on a private network, reachable only from the backend services that manage subscriptions.
+* If people or other networks need the console or the API, put an authenticating reverse proxy in front of it, such as https://oauth2-proxy.github.io/oauth2-proxy/[oauth2-proxy], your API gateway, or your ingress controller's authentication.
+  Restrict `/tenants/\{tenantId}/...` per tenant there if your tenants call the API directly.
+* Expose `/actuator/health/*` to the orchestrator only.
+
+For example, with the NGINX ingress controller and oauth2-proxy:
+
+[source,yaml]
+----
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: hooks-foundry
+  annotations:
+    nginx.ingress.kubernetes.io/auth-url: "https://oauth2.example.com/oauth2/auth"
+    nginx.ingress.kubernetes.io/auth-signin: "https://oauth2.example.com/oauth2/start?rd=$escaped_request_uri"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: hooks.example.internal
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: hooks-foundry
+                port:
+                  number: 8080
+----
+
+Outbound, webhooks only reach public addresses by default (xref:configuration.adoc#destinations[SSRF protection]).
+Signing keys are stored in PostgreSQL: restrict access to the database and its backups.
 
 == Monitoring
 

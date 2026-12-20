@@ -1,6 +1,7 @@
 package com.github.vanroy.hooksfoundry.endpoints.ui;
 
 import com.github.vanroy.hooksfoundry.domain.events.EventLogStatus;
+import com.github.vanroy.hooksfoundry.domain.exceptions.InvalidDestinationException;
 import com.github.vanroy.hooksfoundry.domain.exceptions.InvalidSigningKeyException;
 import com.github.vanroy.hooksfoundry.domain.models.SignatureType;
 import com.github.vanroy.hooksfoundry.domain.models.Subscription;
@@ -117,6 +118,9 @@ class SubscriptionUiController {
         } catch (InvalidSigningKeyException e) {
             model.addAttribute("form", form.view(null, Map.of("secret", String.valueOf(e.getMessage()))));
             return "subscriptions/form";
+        } catch (InvalidDestinationException e) {
+            model.addAttribute("form", form.view(null, Map.of("url", String.valueOf(e.getMessage()))));
+            return "subscriptions/form";
         }
         model.addAttribute("revealed", revealed("Subscription created", created.signatureType(),
                 created.verificationKey(), created.endpointId(), form));
@@ -144,8 +148,13 @@ class SubscriptionUiController {
             model.addAttribute("form", form.view(id.toString(), result));
             return "subscriptions/form";
         }
-        updateUseCase.execute(id, String.valueOf(form.name()).strip(), String.valueOf(form.url()).strip(), form.eventTypeSet())
-                .orElseThrow(() -> UiSupport.notFound("Subscription"));
+        try {
+            updateUseCase.execute(id, String.valueOf(form.name()).strip(), String.valueOf(form.url()).strip(), form.eventTypeSet())
+                    .orElseThrow(() -> UiSupport.notFound("Subscription"));
+        } catch (InvalidDestinationException e) {
+            model.addAttribute("form", form.view(id.toString(), Map.of("url", String.valueOf(e.getMessage()))));
+            return "subscriptions/form";
+        }
         return renderDetail(id, Notice.ok("Subscription updated"), model, response);
     }
 

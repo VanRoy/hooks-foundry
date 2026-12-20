@@ -44,7 +44,7 @@ import java.util.regex.Pattern;
  * (visibility timeout) and received again then. Deliveries finished by an earlier receive are
  * skipped, so only the failing subscriptions are attempted again.
  * <p>
- * While a message is processed, its visibility is extended every half period so that a large
+ * While a message is processed, its visibility is extended every third of the timeout so that a large
  * fan-out to slow endpoints never makes it visible to another consumer.
  */
 @Slf4j
@@ -94,10 +94,12 @@ public class SqsConnectorRunner implements SmartLifecycle, ReplayTarget {
     public synchronized void start() {
         checkQueue();
         running = true;
-        long period = Math.max(1, properties.getVisibilityTimeout().toSeconds() / 2);
+        // Every third of the timeout: a slow or failed extension still leaves a second chance before it expires.
+        // A platform thread: its timing must not depend on the virtual thread scheduler being available.
+        long period = Math.max(1000, properties.getVisibilityTimeout().toMillis() / 3);
         ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(
-                Thread.ofVirtual().name("sqs-" + name + "-heartbeat").factory());
-        heartbeat.scheduleWithFixedDelay(this::extendVisibility, period, period, TimeUnit.SECONDS);
+                Thread.ofPlatform().daemon().name("sqs-" + name + "-heartbeat").factory());
+        heartbeat.scheduleWithFixedDelay(this::extendVisibility, period, period, TimeUnit.MILLISECONDS);
         this.heartbeat = heartbeat;
         for (int i = 0; i < properties.getConcurrency(); i++) {
             pollers.add(Thread.ofVirtual().name("sqs-" + name + "-" + i).start(this::poll));
@@ -300,7 +302,8 @@ public class SqsConnectorRunner implements SmartLifecycle, ReplayTarget {
             try {
                 sqs.changeMessageVisibility(request -> request
                         .queueUrl(queueUrl).receiptHandle(entry.receiptHandle).visibilityTimeout(seconds));
-            } catch (SdkException e) {
+            } catch (RuntimeException e) {
+                // Never let it escape: a periodic task that throws is never run again
                 log.warn("SQS connector {}: could not extend visibility: {}", name, e.getMessage());
             }
         }));
