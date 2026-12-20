@@ -4,6 +4,7 @@ import net.ltgt.gradle.errorprone.CheckSeverity
 
 plugins {
 	java
+	jacoco
 	id("org.springframework.boot") version "4.2.1"
 	id("org.graalvm.buildtools.native") version "1.1.21"
 	id("net.ltgt.errorprone") version "5.2.0"
@@ -46,7 +47,7 @@ dependencies {
 	implementation("org.springframework.boot:spring-boot-starter-actuator")
 	implementation("org.springframework.boot:spring-boot-starter-flyway")
 	implementation("org.springframework.boot:spring-boot-starter-webmvc")
-	implementation("org.springframework.boot:spring-boot-starter-data-jdbc")
+	implementation("org.springframework.boot:spring-boot-starter-jdbc")
 	implementation("org.springframework.boot:spring-boot-starter-validation")
 	implementation("org.springframework.boot:spring-boot-starter-kafka")
 
@@ -149,6 +150,26 @@ tasks.withType<Test> {
 	// Azurite (Node.js) closes idle connections after 5s: drop them sooner on the client side, or a request
 	// sent on a connection being closed can hang until the response timeout (Storage queue connector tests)
 	systemProperty("jdk.httpclient.keepalive.timeout", "3")
+}
+
+jacoco {
+	toolVersion = "0.8.16" // Java 25 class files need 0.8.14+
+}
+
+tasks.test {
+	// Unit and integration tests run in this one task: the report covers both
+	finalizedBy(tasks.jacocoTestReport)
+}
+
+tasks.jacocoTestReport {
+	reports {
+		xml.required = true
+		html.required = true
+	}
+	// Generated code (JTE templates) and the bootstrap class are not ours to test
+	classDirectories.setFrom(files(classDirectories.files.map {
+		fileTree(it) { exclude("gg/jte/generated/**", "**/Application*") }
+	}))
 }
 
 tasks.withType<JavaCompile>().configureEach {

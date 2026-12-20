@@ -108,7 +108,7 @@ hooks-foundry:
 
 |`name`
 |`kafka-<index>`
-|Connector name. The consumer group is `hooks-foundry-<name>`, and each delivery records it for xref:operations.adoc#replay[replays].
+|Connector name. The consumer group is `hooks-foundry-<name>`, and each delivery records it.
 
 |`servers`
 |_none_
@@ -140,7 +140,7 @@ They override the defaults.
 
 |`ingest-retry.max-attempts`
 |`5`
-|Attempts for a record whose processing fails transiently, e.g. when the database or the retry topics are unavailable.
+|Attempts for a record whose processing fails transiently, e.g. when the database is unavailable.
 These retries block the partition.
 
 |`ingest-retry.initial-backoff-ms` / `max-backoff-ms`
@@ -159,7 +159,7 @@ These retries block the partition.
 New consumer groups start from the *earliest* offset.
 To skip a topic's history, set `properties.auto.offset.reset: latest` before the first start.
 
-A record is acknowledged once its webhooks are sent or scheduled for a retry, so it can take up to `delivery.http.read-timeout` to process.
+A record is acknowledged once its deliveries are stored and attempted, so it can take up to `delivery.http.read-timeout` to process.
 Consumers poll 10 records at a time (`max.poll.records`) to stay well within `max.poll.interval.ms`.
 
 For Amazon MSK with IAM authentication, see xref:aws.adoc#msk[Amazon MSK].
@@ -187,7 +187,7 @@ hooks-foundry:
 
 |`name`
 |_none_
-|Connector name, recorded with each delivery for xref:operations.adoc#replay[replays]. *Required.*
+|Connector name, recorded with each delivery. *Required.*
 
 |`queue-url`
 |_none_
@@ -257,7 +257,7 @@ hooks-foundry:
 
 |`name`
 |_none_
-|Connector name, recorded with each delivery for xref:operations.adoc#replay[replays]. *Required.*
+|Connector name, recorded with each delivery. *Required.*
 
 |`namespace`
 |_none_
@@ -269,7 +269,7 @@ hooks-foundry:
 
 |`queue`
 |_none_
-|Queue consumed, which also receives the retries and replays of its messages. *Required.*
+|Queue consumed. *Required.*
 
 |`managed-identity-client-id`
 |_none_
@@ -312,7 +312,7 @@ hooks-foundry:
 
 |`name`
 |_none_
-|Connector name, recorded with each delivery for xref:operations.adoc#replay[replays]. *Required.*
+|Connector name, recorded with each delivery. *Required.*
 
 |`queue-url`
 |_none_
@@ -354,20 +354,21 @@ Startup fails if the queue doesn't exist.
 |`poison-queue`
 |`<queue>-poison`
 |Queue (same account) receiving the messages that can never be processed, which are then deleted.
-|===
 
-The retry schedule must fit the 7-day visibility limit of Storage queues: startup fails otherwise.
+|`max-dequeue-count`
+|`5`
+|Receives of a message that keeps failing for unexpected reasons (database down) before it is moved to the poison queue.
+|===
 
 [#delivery]
 == Delivery: `hooks-foundry.delivery`
 
 Webhooks are delivered right where the input message is consumed, in parallel for the subscriptions of a fan-out.
-Failed deliveries are retried through the transport of their connector:
+Each delivery is first stored in the delivery log (PostgreSQL), then attempted, and the input message is acknowledged once every attempt is recorded.
 
-* *SQS*: the message is hidden for the retry delay (visibility timeout), then received again.
-  Only the deliveries that haven't succeeded yet are attempted again.
-* *Kafka*: a record can't be delayed without blocking its partition, so each failed delivery goes to a *retry topic*, one per delay of the schedule.
-  These topics are the only ones Hooks Foundry creates.
+Failed deliveries stay in the delivery log, due at their next attempt time, and the *dispatcher* of any instance retries them.
+Retries need nothing from the input transport: no retry topic, no permission to send to the input queue, and a failing endpoint never blocks a Kafka partition or a queue.
+Replays go through the dispatcher too.
 
 [cols="3,1,3"]
 |===
@@ -408,7 +409,7 @@ See <<destinations>>.
 
 |`retry.max-interval`
 |`1h`
-|Maximum delay between two attempts. At most 12 h with SQS connectors, the SQS visibility limit.
+|Maximum delay between two attempts, `Retry-After` included.
 
 |`retry.jitter`
 |`0.3`
@@ -418,10 +419,7 @@ See <<destinations>>.
 With the defaults, the delays between attempts are 10 s, 20 s, 40 s, 80 s, 160 s, 320 s, 640 s, 1280 s and 2560 s.
 After that, every retry waits 1 h, so the 30 attempts span about 21 hours.
 
-A `Retry-After` response header lengthens the next delay.
-With SQS, it is honored in full (up to 12 h).
-With Kafka, it is capped at the upper bound of that delay's jitter range, because the records of a retry topic are consumed in order.
-For example, a 10 s delay with 30% jitter can be lengthened to at most 13 s.
+A `Retry-After` response header lengthens the next delay, up to `retry.max-interval`.
 Which responses are retried is described in xref:operations.adoc#delivery-outcomes[Delivery outcomes].
 
 [#destinations]
@@ -439,43 +437,32 @@ URLs with credentials (`https://user:pass@...`) are refused, and redirects are n
 To deliver to receivers on your own network, list their host names in `allowed-hosts`.
 Use `allow-private-networks: true` only for development or when every API client is trusted: the quickstart sets it, because its sample receiver runs in Docker.
 
-[#delivery-kafka]
-=== Kafka retry topics: `hooks-foundry.delivery.kafka`
+[#dispatcher]
+=== Dispatcher: `hooks-foundry.delivery.dispatcher`
 
-Only used, and only required, when Kafka connectors are configured.
-The retry topics can live on the same cluster as the input topics, or on a different one.
+Every instance runs a dispatcher, whatever its connectors.
+It polls the delivery log for due deliveries (retries and replays), claims a batch with `FOR UPDATE SKIP LOCKED`, so that instances never claim the same deliveries, and attempts them.
+A claimed delivery is reserved for the *lease*: if the instance stops or crashes before recording the attempt, the delivery becomes due again then, and any dispatcher attempts it.
 
 [cols="3,1,3"]
 |===
 |Property |Default |Description
 
-|`servers`
-|_none_
-|Bootstrap servers of the cluster that hosts the retry topics. *Required with Kafka connectors.*
+|`poll-interval`
+|`1s`
+|Wait between two polls when the last one found less than a batch. Replays and retries start within this delay of being due.
 
-|`properties`
-|_empty_
-|Extra Kafka client settings for the producer, the consumer and the admin client.
-
-|`retry-topic-prefix`
-|`hooks-foundry.delivery-retry`
-|Retry topics are named `<prefix>-<delay ms>`: 10 topics with the default schedule.
-
-|`group-id`
-|`hooks-foundry-delivery`
-|Consumer group of the retry topics.
+|`batch-size`
+|`100`
+|Due deliveries claimed per poll.
 
 |`concurrency`
-|`10`
-|Consumer threads of the retry topics.
+|`50`
+|Attempts in flight at once, per instance. The dispatcher never claims more than it can attempt right away.
 
-|`partitions`
-|`12`
-|Partitions of the retry topics *when they are created*.
-
-|`replication-factor`
-|`1`
-|Replication of the retry topics when they are created. Use `3` in production.
+|`lease`
+|connect + read timeouts + 30 s
+|How long a claimed delivery is reserved. Must exceed `http.connect-timeout` + `http.read-timeout`: startup fails otherwise.
 |===
 
 [#rules]

@@ -114,7 +114,6 @@ class DeliveryUiController {
         Notice notice = switch (result.status()) {
             case "QUEUED" -> Notice.ok("Delivery queued for replay: refresh to follow its progress");
             case "ALREADY_SUCCESSFUL" -> Notice.warn("Delivery already succeeded: nothing to replay");
-            case "NOT_REPLAYABLE" -> Notice.warn("Delivery cannot be replayed: recorded by an older version, or its connector is no longer configured");
             default -> Notice.warn("Delivery not found");
         };
         UiSupport.pushUrl(response, "/ui/deliveries/" + id);

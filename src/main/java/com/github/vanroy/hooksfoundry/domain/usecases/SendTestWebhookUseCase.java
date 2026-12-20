@@ -1,11 +1,8 @@
 package com.github.vanroy.hooksfoundry.domain.usecases;
 
 import com.github.vanroy.hooksfoundry.domain.events.EventLogStatus;
-import com.github.vanroy.hooksfoundry.domain.exceptions.NonRetryableDeliveryException;
-import com.github.vanroy.hooksfoundry.domain.exceptions.RetryableDeliveryException;
 import com.github.vanroy.hooksfoundry.domain.models.Delivery;
 import com.github.vanroy.hooksfoundry.domain.models.Subscription;
-import com.github.vanroy.hooksfoundry.domain.ports.WebhookEventLogRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
@@ -27,7 +24,6 @@ public class SendTestWebhookUseCase {
     public static final String TEST_EVENT_TYPE = "hooks-foundry.test";
 
     private final DeliverEventUseCase deliverEventUseCase;
-    private final WebhookEventLogRepository eventLogRepository;
 
     /**
      * @throws IllegalStateException when the subscription is not enabled (the webhook would be discarded)
@@ -40,17 +36,9 @@ public class SendTestWebhookUseCase {
         String payload = """
                 {"type":"%s","timestamp":"%s","data":{"message":"Test webhook from Hooks Foundry","subscription_id":"%s"}}"""
                 .formatted(TEST_EVENT_TYPE, Instant.now().truncatedTo(ChronoUnit.SECONDS), subscription.getId());
-        Delivery delivery = new Delivery(eventId, subscription.getId(), TEST_EVENT_TYPE, payload, null);
-        try {
-            deliverEventUseCase.deliver(delivery);
-            return new Result(eventId, true, null, null);
-        } catch (RetryableDeliveryException e) {
-            // Recorded as RETRYING, but test webhooks are never retried
-            eventLogRepository.updateStatusByEventId(eventId, EventLogStatus.FAILED, null);
-            return new Result(eventId, false, e.getHttpStatus(), e.getMessage());
-        } catch (NonRetryableDeliveryException e) {
-            return new Result(eventId, false, e.getHttpStatus(), e.getMessage());
-        }
+        Delivery delivery = new Delivery(eventId, UUID.randomUUID(), subscription.getId(), TEST_EVENT_TYPE, payload, null);
+        var outcome = deliverEventUseCase.attemptOnce(delivery);
+        return new Result(eventId, outcome.status() == EventLogStatus.SUCCESS, outcome.httpStatus(), outcome.error());
     }
 
     /**

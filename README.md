@@ -40,7 +40,7 @@
 - **Subscriptions** per tenant and event type, with [Standard Webhooks](https://www.standardwebhooks.com/) signatures:
   symmetric (`whsec_`, `v1`) or asymmetric (Ed25519 `whpk_`, `v2a`).
 - **Reliable delivery**: webhooks sent as events are consumed; non-blocking retries (exponential backoff, jitter,
-  `Retry-After`) through SQS visibility timeouts or Kafka retry topics; delivery log, dead letters and replay, admin console.
+  `Retry-After`) from the PostgreSQL delivery log, shared by every instance; dead letters and replay, admin console.
 
 ## Quickstart
 

@@ -11,6 +11,8 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.beans.factory.BeanRegistrar;
 import org.springframework.beans.factory.BeanRegistry;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
@@ -43,7 +45,9 @@ public class KafkaConfiguration {
         @Override
         public void register(BeanRegistry registry, Environment environment) {
 
-            List<ConnectorsProperties.Kafka> config = KafkaConnectors.bind(environment);
+            List<ConnectorsProperties.Kafka> config = Binder.get(environment)
+                    .bind("hooks-foundry.connectors.kafka", Bindable.listOf(ConnectorsProperties.Kafka.class))
+                    .orElse(List.of());
 
             for (int i = 0; i < config.size(); i++) {
                 ConnectorsProperties.Kafka properties = config.get(i);
@@ -72,7 +76,7 @@ public class KafkaConfiguration {
                                         : new String[0]);
 
                         containerProps.setMessageListener(new KafkaTopicListener(connector, properties.getFormat(),
-                                context.bean(InboundProcessor.class), context.bean(KafkaRetryTopics.class)));
+                                context.bean(InboundProcessor.class)));
                         containerProps.setAckMode(ContainerProperties.AckMode.MANUAL);
 
                         DefaultKafkaConsumerFactory<String, byte[]> cf =

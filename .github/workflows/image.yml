@@ -40,6 +40,10 @@ jobs:
         with:
           name: test-reports
           path: build/reports/tests
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: build/reports/jacoco/test
 
   build:
     needs: test

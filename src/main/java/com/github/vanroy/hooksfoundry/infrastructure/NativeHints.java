@@ -1,6 +1,5 @@
 package com.github.vanroy.hooksfoundry.infrastructure;
 
-import com.github.vanroy.hooksfoundry.domain.models.Delivery;
 import com.github.vanroy.hooksfoundry.domain.models.Signature;
 import com.github.vanroy.hooksfoundry.endpoints.messaging.azure.AzureOAuthBearerLoginCallbackHandler;
 import org.apache.kafka.clients.consumer.CooperativeStickyAssignor;
@@ -25,8 +24,8 @@ public class NativeHints {
 
         @Override
         public void registerHints(RuntimeHints hints, @Nullable ClassLoader classLoader) {
-            // The app's own Jackson mappers (DeliveryCodec, SignaturesConverter) bind these through reflection
-            new BindingReflectionHintsRegistrar().registerReflectionHints(hints.reflection(), Delivery.class, Signature.class);
+            // The app's own Jackson mapper (SignaturesConverter) binds signing keys through reflection
+            new BindingReflectionHintsRegistrar().registerReflectionHints(hints.reflection(), Signature.class);
             // Consumer partition.assignment.strategy is configured by class name (KafkaConfiguration)
             hints.reflection().registerType(TypeReference.of(CooperativeStickyAssignor.class),
                     MemberCategory.INVOKE_PUBLIC_CONSTRUCTORS);

@@ -1,5 +1,5 @@
 = Operations
-:description: Kafka topics, delivery outcomes, dead letters, replay, monitoring and upgrades.
+:description: Kafka topics, delivery outcomes, retries, dead letters, replay, monitoring and upgrades.
 
 [#kafka-topics]
 == Kafka topics
@@ -13,20 +13,12 @@ Only with Kafka connectors.
 |Your input topics
 |Read by the connectors. Hooks Foundry never writes to them.
 
-|`hooks-foundry.delivery-retry-<delay ms>`
-|Deliveries waiting for a retry, one topic per retry delay, e.g. `-retry-10000` or `-retry-3600000`.
-The key is the subscription id.
-
 |`hooks-foundry.ingest-dlq`
 |Input records that couldn't be processed (one topic per connector, `dlq-topic`).
 |===
 
-Hooks Foundry creates the retry topics at startup, with `hooks-foundry.delivery.kafka.partitions` and `replication-factor`.
-If its Kafka user isn't allowed to create topics, create them beforehand with the same names.
-
-Plan the retention of the retry topics to cover their delay: the defaults (7 days) leave plenty of margin.
-
-There is no dead-letter topic for deliveries: a dead-lettered delivery keeps its payload in the delivery log, from where it is xref:#replay[replayed].
+Hooks Foundry creates no topic: failed deliveries are retried from the database (see xref:#retries[Retries]).
+There is no dead-letter topic for deliveries either: a dead-lettered delivery keeps its payload in the delivery log, from where it is xref:#replay[replayed].
 
 [#delivery-outcomes]
 == Delivery outcomes
@@ -58,6 +50,18 @@ Retries never block other deliveries.
 As a consequence, *the order of the webhooks* of a subscription is *not guaranteed* once one of them is retried.
 Subscribers should use the event data, for example timestamps or versions, rather than the arrival order.
 
+[#retries]
+== Retries
+
+Deliveries live in PostgreSQL: the `event` table holds each input event's payload once, whatever the fan-out, and the `delivery` table one row per subscription, which is both the delivery log and the retry queue.
+A delivery is *due* when it is `PENDING` or `RETRYING` and its `next_attempt_at` has passed.
+
+The first attempt is made as soon as the input message is consumed.
+The following ones are made by the xref:configuration.adoc#dispatcher[dispatcher] of any instance, which claims due deliveries with `FOR UPDATE SKIP LOCKED`, so that instances share the work without coordination.
+Delivery is *at least once*: an instance that crashes during an attempt leaves its deliveries due again at the end of their lease, and they may then reach the endpoint twice, with the same `webhook-id`.
+
+Retries need nothing from the input transport: no topic to create, no permission to send to the input queue, and the input message is acknowledged right after the first attempt.
+
 [#replay]
 == Delivery log and replay
 
@@ -78,10 +82,9 @@ curl localhost:8080/tenants/<tenant>/subscriptions/<subscription-id>/deliveries/
 curl -X POST localhost:8080/tenants/<tenant>/subscriptions/<subscription-id>/deliveries/<delivery-id>/replay
 ----
 
-A replay re-queues the delivery with its original `webhook-id` and payload, on the transport of the connector it came from:
-the connector's own SQS queue, or the first Kafka retry topic.
-It then gets a fresh retry budget.
-It answers `202` once queued, `404` for an unknown delivery, and `409` for a delivery that already succeeded, can't be rebuilt, or whose connector is no longer configured.
+A replay makes the delivery due again right away, with its original `webhook-id` and payload, and a fresh retry budget.
+The dispatcher attempts it within its `poll-interval`, whatever connector it came from, even one that is no longer configured.
+It answers `202` once queued, `404` for an unknown delivery, and `409` for a delivery that already succeeded.
 The admin console (`/ui/deliveries`) offers the same views and replay button.
 
 == Ingest dead letters
@@ -144,11 +147,14 @@ Signing keys are stored in PostgreSQL: restrict access to the database and its b
 * Health: `/actuator/health`, plus `/liveness` and `/readiness` for orchestrators.
 * Logs: standard output, one line per event fanned out into deliveries.
   Set `LOGGING_LEVEL_COM_GITHUB_VANROY_HOOKSFOUNDRY=debug` to see the events that matched no rule.
-* Kafka *consumer lag* is the main signal:
-** a growing lag on `hooks-foundry-<connector>` means ingestion is falling behind;
-** a lag on `hooks-foundry-delivery` that keeps growing, i.e. retry records piling up, means some endpoints are failing.
-* SQS: `ApproximateAgeOfOldestMessage` shows ingestion falling behind, and `ApproximateNumberOfMessagesNotVisible` includes the messages waiting for a retry.
-  Messages in the redrive dead-letter queue need attention.
+* Ingestion: a growing Kafka consumer lag on `hooks-foundry-<connector>`, or a growing SQS `ApproximateAgeOfOldestMessage`, means ingestion is falling behind.
+  Messages in a redrive dead-letter queue or poison queue need attention.
+* Retries: the number of `RETRYING` deliveries shows failing endpoints, and due deliveries waiting for long show a dispatcher that can't keep up (raise its `concurrency`):
++
+[source,sql]
+----
+select status, count(*), min(next_attempt_at) from delivery where status in ('PENDING', 'RETRYING') group by status;
+----
 * Watch the `DEAD_LETTER` and `FAILED` counts in the delivery log.
 
 == Upgrades

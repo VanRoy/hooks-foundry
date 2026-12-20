@@ -409,6 +409,9 @@ components:
         last_http_status:
           type: integer
           format: int32
+        next_attempt_at:
+          type: string
+          format: date-time
         payload:
           type: string
         status:

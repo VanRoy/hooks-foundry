@@ -17,8 +17,7 @@ import java.util.UUID;
 
 /**
  * Ingest stage: matches an input event against the rules and fans it out into one
- * {@link Delivery} per enabled subscription. The deliveries are then attempted in place
- * ({@link DeliverInPlaceUseCase}); only failed ones are rescheduled by the messaging layer.
+ * {@link Delivery} per enabled subscription, then hands them to {@link DeliverEventUseCase}.
  */
 @Slf4j
 @Service
@@ -53,9 +52,11 @@ public class ProcessInputEventUseCase {
                 continue;
             }
             var payload = rule.transformPayload();
+            UUID inputEventId = id(sourceId + "/" + rule.getRuleId());
             for (Subscription subscription : subscriptions) {
                 deliveries.add(new Delivery(
-                        eventId(sourceId, rule, subscription),
+                        id(sourceId + "/" + rule.getRuleId() + "/" + subscription.getId()),
+                        inputEventId,
                         subscription.getId(),
                         rule.getEventType(),
                         payload,
@@ -67,8 +68,7 @@ public class ProcessInputEventUseCase {
         return deliveries;
     }
 
-    private static UUID eventId(String sourceId, MatchedRule rule, Subscription subscription) {
-        String name = sourceId + "/" + rule.getRuleId() + "/" + subscription.getId();
+    private static UUID id(String name) {
         return UUID.nameUUIDFromBytes(name.getBytes(StandardCharsets.UTF_8));
     }
 }

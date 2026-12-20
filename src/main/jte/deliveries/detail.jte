@@ -33,9 +33,9 @@ content = @`
     <div class="grid-main">
         <div class="stack">
             <div class="card">
-                <header><h2>Payload</h2>@if(d.payload() != null)<span class="tag">${d.payloadSize()}</span><div class="actions"><button type="button" class="btn sm" data-copy="${d.payload()}">Copy</button></div>@endif</header>
+                <header><h2>Payload</h2><span class="tag">${d.payloadSize()}</span><div class="actions"><button type="button" class="btn sm" data-copy="${d.payload()}">Copy</button></div></header>
                 <div class="body">
-                    @if(d.payload() != null)<pre class="code-block">${d.payload()}</pre>@else<p class="muted">No payload recorded for this delivery.</p>@endif
+                    <pre class="code-block">${d.payload()}</pre>
                 </div>
             </div>
             <div class="card">
@@ -57,6 +57,7 @@ content = @`
                     <dt>Last HTTP</dt><dd><span class="http ${r.httpTone()}">${r.http()}</span></dd>
                     <dt>First seen</dt><dd>${d.firstSeen()}</dd>
                     <dt>Last attempt</dt><dd>${d.lastAttempt()}</dd>
+                    @if(d.nextAttempt() != null)<dt>Next attempt</dt><dd>${d.nextAttempt()}</dd>@endif
                     <dt>Destination</dt><dd class="mono" style="font-size:12px;overflow-wrap:anywhere">${r.destination()}</dd>
                     <dt>Delivery id</dt><dd class="mono copy" style="font-size:12px">${r.id()}</dd>
                 </dl></div>

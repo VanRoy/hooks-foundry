@@ -8,8 +8,8 @@ import org.springframework.stereotype.Service;
 import java.util.UUID;
 
 /**
- * Remove a subscription. Its delivery history is kept; deliveries still queued for it
- * are dropped when they are consumed (see {@link DeliverEventUseCase}).
+ * Remove a subscription. Its delivery history is kept; deliveries still due for it
+ * are discarded at their next attempt (see {@link DeliverEventUseCase}).
  */
 @Slf4j
 @Service

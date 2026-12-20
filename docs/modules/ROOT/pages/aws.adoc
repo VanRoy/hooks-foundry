@@ -2,7 +2,7 @@
 :description: Receive events from Amazon EventBridge, SNS and SQS, or Amazon MSK, without running Kafka.
 
 On AWS, Hooks Foundry plugs into your event-driven architecture the way any subscriber does: it owns an *SQS queue*, and your event bus sends the events to it.
-The queue buffers the events while Hooks Foundry is down or slow, retries failed deliveries, and gives you a dead-letter queue.
+The queue buffers the events while Hooks Foundry is down or slow, and gives you a dead-letter queue.
 No Kafka cluster is needed: webhooks are delivered straight from the SQS messages.
 
 [source,text]
@@ -17,13 +17,12 @@ No Kafka cluster is needed: webhooks are delivered straight from the SQS message
 
 A message is the unit of work:
 
-. Hooks Foundry receives it, matches the rules, and posts the webhooks of its fan-out in parallel.
+. Hooks Foundry receives it, matches the rules, stores the deliveries of its fan-out in the delivery log, and posts their webhooks in parallel.
   Meanwhile, the message's visibility is extended, so no other consumer receives it.
-. When every delivery succeeded, or failed permanently, the message is deleted.
-. When some deliveries must be retried, the message is hidden for the retry delay (visibility timeout), with exponential backoff, jitter and `Retry-After`.
-  When it is received again, only those deliveries are attempted: the subscribers already served don't get the webhook twice.
-. After `hooks-foundry.delivery.retry.max-attempts` receives, the remaining deliveries are dead-lettered in the delivery log, and the message is deleted.
-  They can be xref:operations.adoc#replay[replayed]: the replay is sent to the same queue.
+. Once every attempt is recorded, the message is deleted, whatever their outcome.
+. Failed deliveries are retried from the delivery log by the xref:configuration.adoc#dispatcher[dispatcher], with exponential backoff, jitter and `Retry-After`, then dead-lettered in the delivery log.
+  They can be xref:operations.adoc#replay[replayed].
+. A message received again (the instance crashed before deleting it) is not delivered twice: its deliveries already exist, and are left to the dispatcher.
 
 == EventBridge
 
@@ -58,18 +57,18 @@ aws sqs create-queue --queue-name hooks-foundry-orders-dlq
 aws sqs create-queue --queue-name hooks-foundry-orders --attributes '{
   "VisibilityTimeout": "60",
   "MessageRetentionPeriod": "345600",
-  "RedrivePolicy": "{\"deadLetterTargetArn\":\"arn:aws:sqs:eu-west-1:123456789012:hooks-foundry-orders-dlq\",\"maxReceiveCount\":\"40\"}"
+  "RedrivePolicy": "{\"deadLetterTargetArn\":\"arn:aws:sqs:eu-west-1:123456789012:hooks-foundry-orders-dlq\",\"maxReceiveCount\":\"10\"}"
 }'
 ----
 
-* *Redrive policy*: a safety net for messages failing for unexpected reasons.
-  Set `maxReceiveCount` above `retry.max-attempts` (30 by default), or messages are moved before their retries are exhausted.
-  Hooks Foundry warns at startup when it isn't.
-* *Retention*: at least the retry schedule (about 21 hours by default), 4 days or more for comfort. Hooks Foundry warns at startup when it is shorter.
+* *Redrive policy*: a safety net for messages failing for unexpected reasons (database down).
+  Deliveries are not retried through the queue, so any `maxReceiveCount` works; 10 leaves time for a database outage to pass.
+  Hooks Foundry warns at startup when there is neither a redrive policy nor a `dlq-queue-url`.
+* *Retention*: long enough to cover an outage of Hooks Foundry; 4 days (the SQS default) is fine.
 * *Queue policy*: EventBridge and SNS can only send to the queue if its policy allows them (`sqs:SendMessage` for `events.amazonaws.com` or `sns.amazonaws.com`, conditioned on the rule or topic ARN).
 * *Fair queues*: on a standard queue, producers that set a `MessageGroupId`, e.g. the tenant, keep one noisy tenant from delaying the others.
-  Nothing to configure in Hooks Foundry; replays are sent with the subscription id as group.
-* *FIFO queues* work too, but a message waiting for a retry blocks its message group, so a failing endpoint delays the other events of that group.
+  Nothing to configure in Hooks Foundry.
+* *FIFO queues* work too; webhooks are not ordered, though, since failed deliveries are retried on their own.
 
 == IAM permissions
 
@@ -87,7 +86,8 @@ aws sqs create-queue --queue-name hooks-foundry-orders --attributes '{
 }
 ----
 
-`sqs:SendMessage` is used by replays (to the connector's queue) and by `dlq-queue-url`.
+`sqs:SendMessage` is only needed on the `dlq-queue-url` queue (here `hooks-foundry-orders-poison`): drop it, and that queue, when you rely on the redrive policy alone.
+Retries and replays need no permission on the queue.
 Credentials come from the AWS SDK default chain: on EKS, use IRSA or Pod Identity; on ECS, the task role.
 Add `kms:Decrypt` and `kms:GenerateDataKey` when the queue is encrypted with a customer-managed KMS key.
 
@@ -95,7 +95,7 @@ Add `kms:Decrypt` and `kms:GenerateDataKey` when the queue is encrypted with a c
 == Amazon MSK
 
 Amazon MSK is Kafka: use a xref:configuration.adoc#kafka-connectors[Kafka connector].
-IAM authentication is built in; set it on the connector and, for the retry topics, on `hooks-foundry.delivery.kafka`:
+IAM authentication is built in; set it on the connector:
 
 [source,yaml]
 ----
@@ -105,19 +105,16 @@ hooks-foundry:
       - name: main
         servers: b-1.orders.abc123.kafka.eu-west-1.amazonaws.com:9098
         topics: [orders]
-        properties: &msk-iam
+        properties:
           security.protocol: SASL_SSL
           sasl.mechanism: AWS_MSK_IAM
           sasl.jaas.config: software.amazon.msk.auth.iam.IAMLoginModule required;
           sasl.client.callback.handler.class: software.amazon.msk.auth.iam.IAMClientCallbackHandler
-  delivery:
-    kafka:
-      servers: b-1.orders.abc123.kafka.eu-west-1.amazonaws.com:9098
-      properties: *msk-iam
 ----
 
 The IAM role needs `kafka-cluster:Connect`, `DescribeTopic`, `ReadData` and `DescribeGroup`/`AlterGroup` on the input topics and consumer groups,
-plus `CreateTopic`, `WriteData` and `ReadData` on the `hooks-foundry.delivery-retry-*` topics.
+plus `WriteData` on the ingest dead-letter topic (`dlq-topic`, `hooks-foundry.ingest-dlq` by default).
+Deliveries are retried from the database: Hooks Foundry creates no topic.
 
 == Local development
 

@@ -19,15 +19,18 @@ Hooks Foundry handles delivery, signatures, retries and dead-lettering.
  EventBridge, SNS │  │ Kafka or SQS │   │   match · tenant · type  │
   ─► SQS queue ───┘  └──────▲───────┘   │   · transform payload    │
                             │           └────────────┬─────────────┘
-                            │                        │ one delivery per matching subscription
-                            │                        ▼
-                            │           ┌──────────────────────────┐      HTTP POST, signed
-                            │           │ 3. deliver in place      │─────────────────────────► https://customer/webhook
-                            │           └────────────┬─────────────┘
-                            │                        │ failure
-                            │   after backoff        ▼
-                            └──── 4. SQS: message hidden (visibility timeout)
-                                     Kafka: retry topics ── retries exhausted ──► dead letter (delivery log, replayable)
+                                                     │ one delivery per matching subscription
+                                                     ▼
+                                        ┌──────────────────────────┐      HTTP POST, signed
+                                        │ 3. store, deliver        │─────────────────────────► https://customer/webhook
+                                        └────────────┬─────────────┘                ▲
+                                                     │ failure                      │ after backoff
+                                                     ▼                              │
+                                        ┌──────────────────────────┐   ┌────────────┴─────────────┐
+                                        │ delivery log (PostgreSQL)│◄─►│ 4. dispatcher: retries,  │
+                                        │ due at next attempt time │   │    replays               │
+                                        └──────────────────────────┘   └──────────────────────────┘
+                                          retries exhausted ──► dead letter (delivery log, replayable)
 
                           PostgreSQL: subscriptions, signing keys, delivery log
 ----
@@ -38,8 +41,8 @@ Hooks Foundry handles delivery, signatures, retries and dead-lettering.
   See xref:rules/index.adoc[].
 . For each *enabled subscription* of that tenant to that event type, one *delivery* is posted to the subscription's URL while the message is being consumed,
   with https://www.standardwebhooks.com/[Standard Webhooks] headers and signatures.
-. A failed delivery is retried with exponential backoff and jitter, without delaying the other deliveries:
-  SQS hides the message until the retry is due, Kafka uses dedicated *retry topics*.
+. A failed delivery stays in the delivery log, and the *dispatcher* retries it with exponential backoff and jitter, without delaying the other deliveries.
+  Retries need nothing from the input transport: no retry topic, no permission to send to the input queue.
   Permanent failures and exhausted retries are *dead-lettered* in the delivery log, from where they can be replayed.
 
 == Where to go next

@@ -94,7 +94,7 @@ public interface Views {
     }
 
     record DeliveryDetail(DeliveryRow row, String eventId, String firstSeen, String lastAttempt,
-                          @Nullable String error, @Nullable String payload, String payloadSize,
+                          @Nullable String nextAttempt, @Nullable String error, String payload, String payloadSize,
                           @Nullable String signature, boolean subscriptionExists) {
     }
 }

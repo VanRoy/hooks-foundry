@@ -62,16 +62,9 @@ hooks-foundry:
   #       queue-url: 'https://shopevents.queue.core.windows.net/hooks-foundry-orders'
   #       format: 'eventgrid'
   #       message-encoding: 'base64'
-  # Webhooks are delivered straight from the input message; failed deliveries are retried through
-  # the connector's transport (SQS or Storage queue visibility timeout, Service Bus scheduled messages,
-  # or the Kafka retry topics below)
+  # Webhooks are delivered straight from the input message; failed deliveries are kept in the
+  # delivery log (PostgreSQL) and retried by the dispatcher of any instance, whatever the connector
   delivery:
-    kafka:
-      # Retry topics of the Kafka connectors' deliveries (not used without Kafka connectors)
-      servers: 'localhost:9092'
-      concurrency: 10
-      partitions: 12
-      replication-factor: 1
     http:
       connect-timeout: 5s
       read-timeout: 15s
@@ -81,12 +74,17 @@ hooks-foundry:
         allowed-hosts: []
         require-https: false
     retry:
-      # 10s, 20s, 40s ... capped at 1h (each ±30%): ~23h of retries (Kafka: over 10 retry topics)
+      # 10s, 20s, 40s ... capped at 1h (each ±30%): ~23h of retries
       max-attempts: 30
       initial-interval: 10s
       multiplier: 2.0
       max-interval: 1h
       jitter: 0.3
+    dispatcher:
+      # Due deliveries (retries, replays) are polled every second when idle
+      poll-interval: 1s
+      batch-size: 100
+      concurrency: 50
 
 logging:
   level:

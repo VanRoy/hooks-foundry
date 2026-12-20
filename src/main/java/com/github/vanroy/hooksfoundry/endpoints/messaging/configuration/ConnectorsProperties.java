@@ -28,7 +28,7 @@ public class ConnectorsProperties {
 
     @Data
     public static class Kafka {
-        /** Identifies the connector: consumer group suffix, and recorded with each delivery for replays. */
+        /** Identifies the connector: consumer group suffix, and recorded with the events it reads. */
         @Nullable String name;
         Integer concurrency = 10;
         @Nullable String servers;
@@ -39,8 +39,8 @@ public class ConnectorsProperties {
         /** Envelope of the records: decides what rules match and how event ids are derived. */
         InputFormat format = InputFormat.RAW;
         /**
-         * Blocking retries of an input record whose processing failed transiently (database or
-         * retry topics unavailable). Webhook delivery retries are configured in hooks-foundry.delivery.
+         * Blocking retries of an input record whose processing failed transiently (database
+         * unavailable). Webhook delivery retries are configured in hooks-foundry.delivery.
          */
         IngestRetryProperties ingestRetry = new IngestRetryProperties();
         /** Receives input records that cannot be processed (unparseable, rule evaluation error, retries exhausted). */
@@ -61,14 +61,13 @@ public class ConnectorsProperties {
     }
 
     /**
-     * An Amazon SQS queue. Webhooks are delivered straight from its messages; failed deliveries are
-     * retried by hiding the message for the retry delay (visibility timeout). Configure a redrive
-     * policy on the queue as a safety net, with {@code maxReceiveCount} above
-     * {@code hooks-foundry.delivery.retry.max-attempts}.
+     * An Amazon SQS queue. Webhooks are delivered straight from its messages, which are deleted once
+     * their deliveries are stored and attempted; failed deliveries are retried from the delivery log.
+     * Configure a redrive policy on the queue for the messages failing for unexpected reasons (database down).
      */
     @Data
     public static class Sqs {
-        /** Required: identifies the connector, recorded with each delivery for replays. */
+        /** Required: identifies the connector, recorded with the events it reads. */
         @Nullable String name;
         /** Required, e.g. {@code https://sqs.eu-west-1.amazonaws.com/123456789012/orders}. */
         @Nullable String queueUrl;
@@ -110,19 +109,19 @@ public class ConnectorsProperties {
     }
 
     /**
-     * An Azure Service Bus queue. Webhooks are delivered straight from its messages; failed deliveries
-     * are retried by scheduling a copy of the message for the retry delay, in the same transaction
-     * that completes the original. To consume a topic, forward one of its subscriptions to a queue.
+     * An Azure Service Bus queue. Webhooks are delivered straight from its messages, which are completed
+     * once their deliveries are stored and attempted; failed deliveries are retried from the delivery log.
+     * To consume a topic, forward one of its subscriptions to a queue.
      */
     @Data
     public static class ServiceBus {
-        /** Required: identifies the connector, recorded with each delivery for replays. */
+        /** Required: identifies the connector, recorded with the events it reads. */
         @Nullable String name;
         /** Namespace, e.g. {@code my-namespace.servicebus.windows.net}, authenticated with Microsoft Entra ID. */
         @Nullable String namespace;
         /** Alternative to {@code namespace}: shared access signature connection string (or the emulator's). */
         @Nullable String connectionString;
-        /** Required: the queue consumed, also receiving the retries and replays of its messages. */
+        /** Required: the queue consumed. */
         @Nullable String queue;
         /** Client id of the user-assigned managed identity (or workload identity) to authenticate with. */
         @Nullable String managedIdentityClientId;
@@ -150,12 +149,12 @@ public class ConnectorsProperties {
     }
 
     /**
-     * An Azure Storage queue. Like SQS, failed deliveries are retried by hiding the message for the
-     * retry delay (visibility timeout, at most 7 days).
+     * An Azure Storage queue. Webhooks are delivered straight from its messages, which are deleted once
+     * their deliveries are stored and attempted; failed deliveries are retried from the delivery log.
      */
     @Data
     public static class StorageQueue {
-        /** Required: identifies the connector, recorded with each delivery for replays. */
+        /** Required: identifies the connector, recorded with the events it reads. */
         @Nullable String name;
         /** Queue URL, e.g. {@code https://account.queue.core.windows.net/orders}, authenticated with Microsoft Entra ID. */
         @Nullable String queueUrl;
@@ -182,6 +181,11 @@ public class ConnectorsProperties {
          * input queue. Defaults to {@code <queue>-poison}, the Azure Functions convention.
          */
         @Nullable String poisonQueue;
+        /**
+         * Receives of a message failing for unexpected reasons (database down) before it is moved to the
+         * poison queue: storage queues have no redrive policy of their own.
+         */
+        int maxDequeueCount = 5;
 
         public String requireName() {
             if (name == null || name.isBlank()) {

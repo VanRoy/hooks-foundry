@@ -27,6 +27,10 @@ COPY --from=build /workspace/extracted/spring-boot-loader/ ./
 COPY --from=build /workspace/extracted/snapshot-dependencies/ ./
 COPY --from=build /workspace/extracted/application/ ./
 
+# Optional configuration (application.yaml, application-<profile>.yaml) and rule files
+ENV SPRING_CONFIG_ADDITIONAL_LOCATION="optional:file:/etc/hooks-foundry/" \
+    HOOKS_FOUNDRY_RULES_LOCATIONS="file:/etc/hooks-foundry/rules/*.yaml,file:/etc/hooks-foundry/rules/*.yml"
+
 USER hooks
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "application.jar"]

@@ -2,7 +2,7 @@ package com.github.vanroy.hooksfoundry.infrastructure;
 
 import com.github.vanroy.hooksfoundry.adapters.httpsender.NetworkDestinationPolicy;
 import com.github.vanroy.hooksfoundry.domain.ports.DestinationPolicy;
-import com.github.vanroy.hooksfoundry.endpoints.messaging.configuration.DeliveryProperties;
+import com.github.vanroy.hooksfoundry.endpoints.dispatcher.DeliveryProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.JdkClientHttpRequestFactory;

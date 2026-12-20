@@ -20,8 +20,6 @@ hooks-foundry:
           # Pattern subscription: notice topics created after startup within seconds (Kafka default: 5 min)
           '[metadata.max.age.ms]': '10000'
   delivery:
-    kafka:
-      servers: 'kafka:9094'
     http:
       destinations:
         # Development stack: webhooks may target local receivers (blocked by default, SSRF protection)

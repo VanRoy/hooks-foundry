@@ -64,8 +64,8 @@ public class DeliveryController {
     }
 
     /**
-     * Re-queues a delivery that did not succeed, with a fresh retry budget. Returns 202 once queued:
-     * the outcome shows up in the delivery log. 409 when it already succeeded or cannot be rebuilt.
+     * Makes a delivery that did not succeed due again, with a fresh retry budget. Returns 202 once queued:
+     * the outcome shows up in the delivery log. 409 when it already succeeded.
      */
     @PostMapping("/{deliveryId}/replay")
     public ResponseEntity<ReplayResponseBody> replay(@PathVariable String tenantId,

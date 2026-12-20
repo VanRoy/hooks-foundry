@@ -37,7 +37,7 @@ resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' 
 resource serviceBus 'Microsoft.ServiceBus/namespaces@2024-01-01' = {
   name: '${prefix}-bus-${suffix}'
   location: location
-  // Standard at least: transactions and scheduled messages carry the retries
+  // Standard: topic subscriptions can forward to the queue (retries are kept in PostgreSQL)
   sku: { name: 'Standard', tier: 'Standard' }
   properties: {
     disableLocalAuth: true
@@ -56,8 +56,8 @@ resource queue 'Microsoft.ServiceBus/namespaces/queues@2024-01-01' = {
   }
 }
 
-// Data Owner rather than Receiver + Sender: the KEDA scaler reads the queue length, and Hooks Foundry
-// checks the queue settings at startup, both needing Manage rights. Scoped to the queue.
+// Data Owner rather than Receiver: the KEDA scaler reads the queue length, and Hooks Foundry checks the
+// queue settings at startup, both needing Manage rights. Scoped to the queue.
 var serviceBusDataOwner = '090c5cfd-751d-490a-894a-3ce6f1109419'
 
 resource queueAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {

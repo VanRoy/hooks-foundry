@@ -2,6 +2,7 @@ package com.github.vanroy.hooksfoundry.endpoints.apis.dtos;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.github.vanroy.hooksfoundry.domain.events.EventLog;
+import com.github.vanroy.hooksfoundry.domain.events.EventLogStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
@@ -12,17 +13,19 @@ import java.util.UUID;
  *
  * @param id      id of the delivery, used to replay it
  * @param eventId {@code webhook-id} of the webhook, stable across attempts
- * @param payload body sent, only when a single delivery is requested
+ * @param nextAttemptAt when the next attempt is due, while the delivery is {@code PENDING} or {@code RETRYING}
+ * @param payload       body sent, only when a single delivery is requested
  */
 public record DeliveryResponseBody(
         UUID id,
         UUID subscriptionId,
-        @Nullable UUID eventId,
-        @Nullable String eventType,
+        UUID eventId,
+        String eventType,
         String destination,
         String status,
         int attemptCount,
         @Nullable Instant lastAttemptAt,
+        @Nullable Instant nextAttemptAt,
         @Nullable Integer lastHttpStatus,
         @Nullable String errorMessage,
         Instant createdAt,
@@ -46,6 +49,7 @@ public record DeliveryResponseBody(
                 log.getStatus().name(),
                 log.getAttemptCount(),
                 log.getLastAttemptAt(),
+                EventLogStatus.ACTIVE.contains(log.getStatus()) ? log.getNextAttemptAt() : null,
                 log.getLastHttpStatus(),
                 log.getErrorMessage(),
                 log.getCreatedAt(),

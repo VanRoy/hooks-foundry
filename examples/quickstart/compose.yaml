@@ -48,6 +48,7 @@ services:
     image: '${HOOKS_FOUNDRY_IMAGE:-ghcr.io/vanroy/hooks-foundry:latest}'
     build:
       context: ../..
+      dockerfile: Dockerfile.jvm
     ports:
       - '8080:8080'
     volumes:

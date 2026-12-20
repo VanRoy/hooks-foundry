@@ -14,12 +14,8 @@ hooks-foundry:
         servers: kafka:9094
         topics: [orders]
         concurrency: 3
-  # Webhooks are delivered as events are consumed; failed ones are retried through Kafka retry topics
+  # Webhooks are delivered as events are consumed; failed ones are retried from the database
   delivery:
-    kafka:
-      servers: kafka:9094
-      partitions: 3
-      replication-factor: 1
     http:
       destinations:
         # The sample receiver runs in this compose project, on a private address. Production setups

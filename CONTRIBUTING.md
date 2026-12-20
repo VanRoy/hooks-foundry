@@ -21,12 +21,22 @@ npm ci && npm run docs                   # documentation site (Antora) in build/
 ```
 
 Integration tests (`*IT`) start PostgreSQL, Kafka, WireMock and the AWS emulator with Docker Compose (`compose.yaml`).
+They live in `src/test/java/.../it`, one package per area (`api`, `ui`, `kafka`, `aws`, `azure`). Shared helpers
+(REST client, WireMock, subscriptions, delivery log) are in `it.support.IntegrationTestSupport`. Tests that can share
+the default application context (Kafka connectors) extend `AbstractIntegrationTest`; the other connector tests declare
+their own context. The coverage report of unit and integration tests together is in
+`build/reports/jacoco/test/html/index.html`.
+
+The database schema is a single Flyway migration (`V1__init.sql`) until the first release. If your local database
+was created by an earlier version of the branch, recreate it: `docker compose down -v postgres` (or drop its
+`public` schema).
 
 ## Code guidelines
 
 - **Architecture**: hexagonal. `domain` holds models, use cases and ports, with no framework code except Spring
   stereotypes. `adapters` implement the ports (PostgreSQL, HTTP sender, rules). `endpoints` are the entry points
-  (REST API, admin console, Kafka/SQS connectors).
+  (REST API, admin console, the delivery dispatcher, and the input connectors in `endpoints.messaging`, one package per
+  platform: `kafka`, `aws`, `azure`).
 - **Null safety**: packages are `@NullMarked` (JSpecify) and NullAway fails the build. Annotate what can be null with
   `@Nullable`.
 - **Tests**: every change comes with tests. Unit tests for the domain and adapters, an `*IT` for anything that crosses

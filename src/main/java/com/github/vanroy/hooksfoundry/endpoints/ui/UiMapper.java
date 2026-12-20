@@ -116,11 +116,10 @@ final class UiMapper {
         Subscription subscription = subscriptions.get(log.getSubscriptionId());
         Instant at = log.getLastAttemptAt() != null ? log.getLastAttemptAt() : log.getCreatedAt();
         Integer http = log.getLastHttpStatus();
-        UUID eventId = log.getEventId();
         return new DeliveryRow(
                 log.getId().toString(), TIME.format(at), DAY.format(at),
-                log.getEventType() == null ? "unknown" : log.getEventType(),
-                eventId == null ? "—" : shortId(eventId),
+                log.getEventType(),
+                shortId(log.getEventId()),
                 log.getSubscriptionId().toString(),
                 subscription == null ? "deleted · " + shortId(log.getSubscriptionId()) : displayName(subscription),
                 subscription == null ? "" : subscription.getTenantId(),
@@ -135,20 +134,21 @@ final class UiMapper {
         String payload = log.getPayload();
         return new DeliveryDetail(
                 row(log, subscriptions),
-                log.getEventId() == null ? "—" : log.getEventId().toString(),
+                log.getEventId().toString(),
                 DATE_TIME.format(log.getCreatedAt()),
                 log.getLastAttemptAt() == null ? "—" : DATE_TIME.format(log.getLastAttemptAt()),
+                log.getNextAttemptAt() == null || !EventLogStatus.ACTIVE.contains(log.getStatus())
+                        ? null : DATE_TIME.format(log.getNextAttemptAt()),
                 log.getErrorMessage(),
-                payload == null ? null : prettyJson(payload),
-                payload == null ? "" : humanBytes(payload.getBytes(StandardCharsets.UTF_8).length),
+                prettyJson(payload),
+                humanBytes(payload.getBytes(StandardCharsets.UTF_8).length),
                 log.getSignature(),
                 subscriptions.containsKey(log.getSubscriptionId()));
     }
 
     /** Mirrors the checks of the replay use case, to only offer the action when it can succeed. */
     static boolean isReplayable(EventLog log) {
-        return log.getStatus() != EventLogStatus.SUCCESS
-                && log.getEventId() != null && log.getEventType() != null && log.getPayload() != null;
+        return log.getStatus() != EventLogStatus.SUCCESS;
     }
 
     static String key(EventLogStatus status) {

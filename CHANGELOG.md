@@ -9,13 +9,14 @@ Before 1.0, minor versions may contain breaking changes; they are called out bel
 ### Added
 - Kafka connectors with partition-level consumer concurrency.
 - Amazon SQS connectors (AWS SDK v2) with input formats `raw`, `sns`, `eventbridge` and `cloudevents`:
-  no Kafka needed. Retries hide the message (visibility timeout, extended while processing); redrive policy as safety net.
-- Webhooks delivered while the input message is consumed, in parallel for a fan-out; on a retry, only the
-  deliveries not yet finished are attempted again. Kafka connectors retry failed deliveries through retry topics
-  (exponential backoff, per-message jitter, `Retry-After`).
+  no Kafka needed. The visibility is extended while a message is processed; redrive policy as safety net.
+- Webhooks delivered while the input message is consumed, in parallel for a fan-out. Failed deliveries are kept in
+  the PostgreSQL delivery log and retried by a dispatcher on every instance (`FOR UPDATE SKIP LOCKED`), with
+  exponential backoff, per-delivery jitter and `Retry-After` (`hooks-foundry.delivery.dispatcher.*`): no retry
+  topic, no permission to send to the input queues. The payload of a fan-out is stored once.
 - Amazon MSK IAM authentication (`aws-msk-iam-auth`).
 - Delivery log: one row per event and subscription, with attempt count, status, last HTTP status and error.
-- Replay of failed or dead-lettered deliveries.
+- Replay of failed or dead-lettered deliveries, whatever their connector.
 - Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`) with symmetric
   (`whsec_`, `v1`) and asymmetric (Ed25519 `whsk_`/`whpk_`, `v2a`) signing keys.
 - Rule files loaded from configurable locations (`hooks-foundry.rules.locations`, globs, several rules per file),
